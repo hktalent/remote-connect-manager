@@ -26,8 +26,8 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-//go:embed README.md
-var readmeMD []byte
+//go:embed README.md README.zh-CN.md
+var readmeFS embed.FS
 
 // version 由发布工作流通过 -ldflags "-X main.version=..." 注入
 var version = "dev"
@@ -101,7 +101,18 @@ func main() {
 
 		// 项目 README，供「关于」弹窗渲染
 		api.GET("/readme", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"markdown": string(readmeMD)})
+			// README.md 是英文主版本，README.zh-CN.md 是中文版本；默认返回英文，
+			// 传 ?lang=zh（或 zh-CN）拿中文（界面「关于」弹窗用的就是这个）
+			name, lang := "README.md", "en"
+			if l := c.Query("lang"); l == "zh" || l == "zh-CN" || l == "zh_CN" {
+				name, lang = "README.zh-CN.md", "zh"
+			}
+			data, err := readmeFS.ReadFile(name)
+			if err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": "README not found"})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"markdown": string(data), "lang": lang})
 		})
 
 		// SFTP 文件管理

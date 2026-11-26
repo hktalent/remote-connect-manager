@@ -10,6 +10,7 @@ COPY internal ./internal
 COPY web ./web
 COPY payloads ./payloads
 COPY README.md ./
+COPY README.zh-CN.md ./
 RUN CGO_ENABLED=0 GOFLAGS=-mod=vendor go build -o remote-connect-manager .
 
 # 运行阶段
