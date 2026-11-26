@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -126,6 +127,10 @@ func CreateConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if err := validateAuth(&conn); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	conn.ID = uuid.New().String()
 	conn.CreatedAt = time.Now()
 	conn.UpdatedAt = time.Now()
@@ -179,6 +184,11 @@ func UpdateConnection(c *gin.Context) {
 		if conns[i].ID == id {
 			conn.CreatedAt = conns[i].CreatedAt
 			conn.Screenshot = conns[i].Screenshot
+			conn.LastConnect = conns[i].LastConnect
+			// 列表接口不回传私钥内容，编辑时若前端没带 PrivateKey，沿用原值
+			if conn.PrivateKey == "" {
+				conn.PrivateKey = conns[i].PrivateKey
+			}
 			conns[i] = conn
 			found = true
 			break
@@ -188,11 +198,30 @@ func UpdateConnection(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
+	if err := validateAuth(&conn); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err := saveAll(conns); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, conn)
+}
+
+// validateAuth 拦截"密钥认证但没有密钥"的配置：
+// 这种配置能保存成功，但连接时没有任何可用认证方式，看起来就像"密钥没生效"
+func validateAuth(conn *Connection) error {
+	if conn.AuthType != "key" {
+		return nil
+	}
+	if conn.Type != "ssh" && conn.Type != "" {
+		return nil
+	}
+	if conn.KeyName == "" && conn.PrivateKey == "" {
+		return fmt.Errorf("选择密钥认证但没有指定密钥，请在密钥下拉框选择或导入私钥")
+	}
+	return nil
 }
 
 func DeleteConnection(c *gin.Context) {

@@ -305,6 +305,10 @@ func ImportKey(c *gin.Context) {
 
 func DeleteKey(c *gin.Context) {
 	name := c.Param("name")
+	if sanitizeName(name) != name || name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "非法密钥名"})
+		return
+	}
 	os.Remove(filepath.Join(keysDir, name))
 	os.Remove(filepath.Join(keysDir, name+".pub"))
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -405,6 +409,10 @@ func UpdateKey(c *gin.Context) {
 
 func GetKey(c *gin.Context) {
 	name := c.Param("name")
+	if sanitizeName(name) != name || name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "非法密钥名"})
+		return
+	}
 	data, err := os.ReadFile(filepath.Join(keysDir, name))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
@@ -415,6 +423,10 @@ func GetKey(c *gin.Context) {
 
 func GetPublicKey(c *gin.Context) {
 	name := c.Param("name")
+	if sanitizeName(name) != name || name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "非法密钥名"})
+		return
+	}
 	data, err := os.ReadFile(filepath.Join(keysDir, name+".pub"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})

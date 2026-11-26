@@ -2,9 +2,11 @@ package ssh
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -61,6 +63,16 @@ type wsClientMsg struct {
 	Cols int    `json:"cols"`
 }
 
+// dialErrMsg 给拨号失败补上可操作的提示：局域网地址在 Docker 里超时，
+// 十有八九是容器出网被宿主机代理/透明转发兜走了
+func dialErrMsg(err error) string {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return err.Error() + "（连接超时：目标不可达。若本程序运行在 Docker 中，请确认容器能直连该网段——宿主机若给容器强制了 HTTP/SOCKS 代理，局域网地址会被代理吞掉）"
+	}
+	return err.Error()
+}
+
 func HandleSSH(c *gin.Context) {
 	id := c.Param("id")
 	startedAt := time.Now()
@@ -115,7 +127,7 @@ func HandleSSH(c *gin.Context) {
 	addr := fmt.Sprintf("%s:%d", conn.Host, conn.Port)
 	sshClient, err := ssh.Dial("tcp", addr, sshConfig)
 	if err != nil {
-		ws.WriteJSON(gin.H{"type": "error", "data": err.Error()})
+		ws.WriteJSON(gin.H{"type": "error", "data": dialErrMsg(err)})
 		return
 	}
 	defer sshClient.Close()

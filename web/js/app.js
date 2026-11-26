@@ -289,7 +289,11 @@ async function openConfigModal(id) {
   form.reset();
   document.getElementById('modal-title').textContent = id ? '编辑连接' : '新建连接';
 
-  loadKeyOptions();
+  // 必须等密钥选项真正填进 select 之后再回填 key_name：
+  // 之前这里是 fire-and-forget，回填时 select 里还没有对应 option，
+  // 给 select.value 赋不存在的值会被浏览器静默丢弃，保存时空 key_name 落库，
+  // 表现为「选了密钥 / 原来配好的密钥，保存后就不生效了」。
+  await loadKeyOptions();
   resetConnNcSection();
 
   if (id) {
@@ -307,7 +311,7 @@ async function openConfigModal(id) {
       form.port.value = conn.port;
       form.username.value = conn.username;
       form.auth_type.value = conn.auth_type || 'key';
-      form.key_name.value = conn.key_name || '';
+      setKeySelection(conn.key_name || '');
       form.password.value = conn.password || '';
       form.width.value = conn.width || 1280;
       form.height.value = conn.height || 720;
@@ -418,6 +422,24 @@ async function loadKeyOptions() {
   } catch (e) {}
 }
 
+// 选中密钥；若该密钥已不在密钥库里，仍然把原值保留显示出来，
+// 避免「一打开编辑就把 key_name 空掉」再保存回库里
+function setKeySelection(value) {
+  const sel = document.getElementById('key-select');
+  if (!sel) return;
+  if (!value) {
+    sel.value = '';
+    return;
+  }
+  if (!Array.from(sel.options).some((o) => o.value === value)) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = `${value}（密钥库中不存在）`;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+}
+
 // 选中加密密钥时，密码栏变为"密钥口令"并显示
 function onKeySelectChange() {
   const sel = document.getElementById('key-select');
@@ -475,6 +497,12 @@ async function onSaveConfig(e) {
   }
 
   const isSSH = form.type.value === 'ssh';
+  // 密钥认证但没选中密钥时直接拦住：这种配置以前能"保存成功"，但一连接就
+  // 没有可用的认证方式，只剩密码兜底，表现得像"密钥保存了却不生效"
+  if (isSSH && form.auth_type.value === 'key' && !form.key_name.value) {
+    alert('当前是「密钥」认证，但没有选中任何密钥。请在下拉框里选择一个私钥，或到「密钥」页导入/生成。');
+    return;
+  }
   const data = {
     name: form.name.value,
     type: form.type.value,
@@ -1742,7 +1770,7 @@ async function openAboutModal() {
   const box = document.getElementById('readme-content');
   if (box.dataset.loaded === '1') return;
   try {
-    const res = await fetch('/api/readme');
+    const res = await fetch('/api/readme?lang=zh');
     const data = await res.json();
     box.innerHTML = renderMarkdown(data.markdown || '');
     box.dataset.loaded = '1';
