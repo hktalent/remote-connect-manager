@@ -2748,14 +2748,23 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('nc-new-btn').addEventListener('click', () => openListenerForm());
   document.getElementById('nc-payload-btn').addEventListener('click', openPayloadModal);
   document.getElementById('nc-form').addEventListener('submit', saveListenerForm);
-  document.getElementById('nc-term-close').addEventListener('click', closeNcTerminal);
-  document.getElementById('nc-term-kill').addEventListener('click', killNcTerminalSession);
-  document.getElementById('nc-term-send').addEventListener('click', sendNcTermCommand);
-  document.getElementById('nc-term-cmd').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); sendNcTermCommand(); }
-  });
+
+  // 多会话窗口：自动弹窗开关 + 平铺
+  const auto = document.getElementById('nc-auto-open');
+  if (auto) {
+    auto.checked = ncAutoOpen;
+    auto.addEventListener('change', () => {
+      ncAutoOpen = auto.checked;
+      try { localStorage.setItem('rcm.ncAutoOpen', ncAutoOpen ? '1' : '0'); } catch (e) {}
+      if (!ncAutoOpen) { try { ncSeen = new Set(); ncBaselineDone = false; } catch (e) {} }
+    });
+  }
+  const tile = document.getElementById('nc-tile-btn');
+  if (tile) tile.addEventListener('click', tileNcWindows);
+
+  // 窗口尺寸变化后全部重新适配
   window.addEventListener('resize', () => {
-    if (ncTerm) { try { ncTerm.fit.fit(); } catch (e) {} }
+    ncWindows.forEach((w) => { try { w.fit.fit(); } catch (e) {} });
   });
 });
 
@@ -3232,24 +3241,82 @@ async function uploadNcPayload() {
   loadNcPayloadOptions();
 }
 
-// ---------- 浏览器终端（挂到 nc 会话） ----------
+// =====================================================================
+// Web Netcat 多会话窗口
+// 每个反弹连接一个独立的浮动窗口：可拖动、可缩放、可同时开多个。
+// 新连接进来时自动弹窗（可在监听面板里关掉）。
+// =====================================================================
 
-async function openNcTerminal(sessionId) {
-  const s = ncSessionsCache.find((x) => x.id === sessionId);
-  closeNcTerminal();
-  const box = document.getElementById('nc-term');
-  box.classList.remove('hidden');
-  const title = document.getElementById('nc-term-title');
-  title.textContent = s ? `${ncSelected()?.name || '会话'} · ${s.remote} · ${s.started_at}` : '会话';
+const ncWindows = new Map(); // sessionId -> { el, term, fit, ws, ended }
+let ncZ = 4100;
+let ncWinSeq = 0;
+let ncAutoOpen = true;
+let ncSeen = new Set();
+let ncBaselineDone = false;
 
-  const body = document.getElementById('nc-term-body');
-  body.innerHTML = '';
+try { ncAutoOpen = localStorage.getItem('rcm.ncAutoOpen') !== '0'; } catch (e) {}
+
+function ncWinCount() { return ncWindows.size; }
+
+function ncCascadePos() {
+  const n = ncWinSeq++ % 8;
+  const baseX = 120 + n * 34;
+  const baseY = 80 + n * 30;
+  return { x: baseX, y: baseY };
+}
+
+function openNcTerminal(sessionId, opts) {
+  opts = opts || {};
+  // 记入已见集合：手动打开后又关掉窗口，不能让轮询把它再弹出来
+  ncSeen.add(sessionId);
+  if (ncWindows.has(sessionId)) {
+    const w = ncWindows.get(sessionId);
+    w.el.style.zIndex = ++ncZ;
+    if (!w.ended) w.term.focus();
+    return w;
+  }
+  const s = (opts.sess) || ncSessionsCache.find((x) => x.id === sessionId) || null;
+  const label = s ? `${s.listener_name || 'nc'} · ${s.remote}` : `会话 ${sessionId.slice(0, 8)}`;
+  const sub = s ? s.started_at : '';
+
+  const pos = ncCascadePos();
+  const el = document.createElement('div');
+  el.className = 'nc-win';
+  // 小屏（笔记本/平板）上别让窗口超出可视区
+  const w = Math.max(380, Math.min(760, window.innerWidth - 60));
+  const h = Math.max(260, Math.min(480, window.innerHeight - 140));
+  const x = Math.max(8, Math.min(pos.x, window.innerWidth - w - 8));
+  const y = Math.max(8, Math.min(pos.y, window.innerHeight - h - 8));
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  el.style.width = w + 'px';
+  el.style.height = h + 'px';
+  el.style.zIndex = ++ncZ;
+  el.innerHTML = `
+    <div class="nc-win-head">
+      <span class="nc-win-dot"></span>
+      <span class="nc-win-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+      <span class="nc-win-sub">${escapeHtml(sub)}</span>
+      <span class="nc-win-btns">
+        <button data-act="kill" class="danger">${t('nc.win.kill')}</button>
+        <button data-act="close" title="关闭窗口（会话保持）">✕</button>
+      </span>
+    </div>
+    <div class="nc-win-body"></div>
+    <div class="nc-win-input">
+      <input class="nc-win-cmd" placeholder="${t('nc.win.cmd')}" spellcheck="false" autocomplete="off">
+      <button class="btn-primary" data-act="send">${t('nc.win.send')}</button>
+    </div>`;
+  document.getElementById('nc-windows').appendChild(el);
+
+  const body = el.querySelector('.nc-win-body');
   const term = new Terminal({
     cursorBlink: true,
-    fontSize: 14,
-    fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+    fontSize: 13.5,
+    fontFamily: 'Menlo, Monaco, "Cascadia Code", "Courier New", monospace',
     theme: { background: '#000000', foreground: '#e6e6e6' },
-    scrollback: 5000,
+    scrollback: 8000,
+    convertEol: false,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -3263,59 +3330,405 @@ async function openNcTerminal(sessionId) {
   const ws = new WebSocket(`${proto}://${location.host}/ws/netcat/${sessionId}`);
   ws.binaryType = 'arraybuffer';
 
+  const win = { el, term, fit, ws, ended: false, id: sessionId };
+  ncWindows.set(sessionId, win);
+
+  // 只有「新会话」才给焦点，避免批量回连时抢焦点
   ws.onopen = () => {
     try { fit.fit(); } catch (e) {}
-    term.focus();
+    if (opts.focus !== false) term.focus();
   };
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') term.write(ev.data);
     else term.write(new Uint8Array(ev.data));
   };
   ws.onclose = () => {
-    term.write('\r\n\x1b[31m[终端已断开]\x1b[0m\r\n');
-    const st = document.querySelector('#nc-term-title .status');
-    if (st) { st.textContent = '已结束'; st.classList.add('closed'); }
+    win.ended = true;
+    el.classList.add('ended');
+    term.write(`\r\n\x1b[31m[${I18N.phrase('会话已结束')}]\x1b[0m\r\n`);
   };
-  ws.onerror = () => term.write('\r\n\x1b[31m[连接错误]\x1b[0m\r\n');
-  term.onData((data) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(data);
+  ws.onerror = () => term.write('\r\n\x1b[31m[connection error]\x1b[0m\r\n');
+  term.onData((d) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(d);
   });
 
-  ncTerm = { term, fit, ws, id: sessionId };
-  setTimeout(() => { try { fit.fit(); } catch (e) {} }, 60);
-  setTimeout(() => loadNcDetail(), 1200);
-}
+  // --- 拖动 ---
+  const head = el.querySelector('.nc-win-head');
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    el.style.zIndex = ++ncZ;
+    const rect = el.getBoundingClientRect();
+    const dx = e.clientX - rect.left;
+    const dy = e.clientY - rect.top;
+    const onMove = (ev) => {
+      const x = Math.max(0, Math.min(window.innerWidth - 220, ev.clientX - dx));
+      const y = Math.max(0, Math.min(window.innerHeight - 90, ev.clientY - dy));
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+    };
+    const onUp = () => {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+    };
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+  });
 
-function closeNcTerminal() {
-  document.getElementById('nc-term').classList.add('hidden');
-  if (!ncTerm) return;
-  try { ncTerm.ws.close(); } catch (e) {}
-  try { ncTerm.term.dispose(); } catch (e) {}
-  ncTerm = null;
-  document.getElementById('nc-term-body').innerHTML = '';
-}
-
-async function sendNcTermCommand() {
-  const input = document.getElementById('nc-term-cmd');
-  const cmd = input.value;
-  if (!cmd) return;
-  input.value = '';
-  if (ncTerm && ncTerm.ws.readyState === WebSocket.OPEN) {
-    ncTerm.ws.send(cmd + '\n');
-    if (ncTerm.term) ncTerm.term.focus();
-    return;
+  // --- 缩放后重新 fit ---
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => {
+      try { fit.fit(); } catch (e) {}
+    });
+    ro.observe(el);
+    win.ro = ro;
   }
-  if (ncTerm) {
-    await fetch(`/api/netcat/sessions/${ncTerm.id}/exec`, {
+
+  // --- 按钮 ---
+  el.querySelector('[data-act="close"]').addEventListener('click', () => closeNcWindow(sessionId));
+  el.querySelector('[data-act="kill"]').addEventListener('click', () => killNcTerminal(sessionId));
+  const cmdInput = el.querySelector('.nc-win-cmd');
+  const send = async () => {
+    const cmd = cmdInput.value;
+    if (!cmd) return;
+    cmdInput.value = '';
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(cmd + '\n');
+      term.focus();
+      return;
+    }
+    await fetch(`/api/netcat/sessions/${sessionId}/exec`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cmd }),
     });
+  };
+  el.querySelector('[data-act="send"]').addEventListener('click', send);
+  cmdInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); send(); }
+  });
+  el.addEventListener('pointerdown', () => { el.style.zIndex = ++ncZ; });
+
+  setTimeout(() => { try { fit.fit(); } catch (e) {} }, 80);
+  return win;
+}
+
+function closeNcWindow(sessionId) {
+  const w = ncWindows.get(sessionId);
+  if (!w) return;
+  try { w.ws.close(); } catch (e) {}
+  try { w.term.dispose(); } catch (e) {}
+  try { w.ro && w.ro.disconnect(); } catch (e) {}
+  w.el.remove();
+  ncWindows.delete(sessionId);
+}
+
+function closeAllNcWindows() {
+  Array.from(ncWindows.keys()).forEach(closeNcWindow);
+}
+
+async function killNcTerminal(sessionId) {
+  if (!confirm(I18N.lang === 'en' ? 'Kill this session?' : '断开这个会话？')) return;
+  await fetch(`/api/netcat/sessions/${sessionId}`, { method: 'DELETE' });
+  closeNcWindow(sessionId);
+  loadNcDetail();
+}
+
+// 把窗口排成网格，方便同时盯多个目标
+function tileNcWindows() {
+  const wins = Array.from(ncWindows.values());
+  if (!wins.length) return;
+  const cols = Math.ceil(Math.sqrt(wins.length));
+  const rows = Math.ceil(wins.length / cols);
+  const gap = 8;
+  const top = 64;
+  const w = Math.floor((window.innerWidth - gap * (cols + 1)) / cols);
+  const h = Math.floor((window.innerHeight - top - gap * (rows + 1)) / rows);
+  wins.forEach((win, i) => {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    win.el.style.left = (gap + c * (w + gap)) + 'px';
+    win.el.style.top = (top + gap + r * (h + gap)) + 'px';
+    win.el.style.width = w + 'px';
+    win.el.style.height = h + 'px';
+    win.el.style.zIndex = ++ncZ;
+    try { win.fit.fit(); } catch (e) {}
+  });
+}
+
+// 轮询：新会话自动弹窗。首次轮询只建立基线，不给已有会话弹窗。
+async function ncPollSessions() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch('/api/netcat/sessions?limit=60');
+    const data = await res.json();
+    const list = data.sessions || [];
+    if (!ncBaselineDone) {
+      list.forEach((s) => ncSeen.add(s.id));
+      ncBaselineDone = true;
+      return;
+    }
+    if (!ncAutoOpen) {
+      list.forEach((s) => ncSeen.add(s.id));
+      return;
+    }
+    for (const s of list) {
+      if (s.closed || ncSeen.has(s.id)) continue;
+      ncSeen.add(s.id);
+      if (s.mode !== 'shell') continue; // 特征应答类不弹终端
+      openNcTerminal(s.id, { focus: false, sess: s });
+    }
+  } catch (e) {
+    /* 网络抖动忽略 */
   }
 }
 
-async function killNcTerminalSession() {
-  if (!ncTerm) return;
-  if (!confirm('断开这个会话？')) return;
-  await fetch(`/api/netcat/sessions/${ncTerm.id}`, { method: 'DELETE' });
+setInterval(ncPollSessions, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ncPollSessions(); });
+
+// =====================================================================
+// 应急排查脚本中心
+// =====================================================================
+
+let scriptCache = [];
+let scriptSelectedId = null;
+let scriptRunning = false;
+
+function openScriptsModal() {
+  document.getElementById('scripts-modal').classList.remove('hidden');
+  loadScripts();
 }
+
+function closeScriptsModal() {
+  document.getElementById('scripts-modal').classList.add('hidden');
+}
+
+async function loadScripts(pickId) {
+  try {
+    const res = await fetch('/api/scripts');
+    const data = await res.json();
+    scriptCache = data.scripts || [];
+  } catch (e) {
+    scriptCache = [];
+  }
+  if (pickId) scriptSelectedId = pickId;
+  if (!scriptSelectedId || !scriptCache.some((s) => s.id === scriptSelectedId)) {
+    scriptSelectedId = scriptCache.length ? scriptCache[0].id : null;
+  }
+  renderScriptList();
+  await renderScriptDetail();
+}
+
+function renderScriptList() {
+  const box = document.getElementById('scripts-list');
+  if (!scriptCache.length) {
+    box.innerHTML = `<div class="nc-empty">${I18N.lang === 'en' ? 'No scripts' : '还没有脚本'}</div>`;
+    return;
+  }
+  const catLabel = {
+    forensics: '应急', network: '网络', persist: '持久化', custom: '自定义',
+  };
+  box.innerHTML = scriptCache.map((s) => `
+    <div class="nc-item ${s.id === scriptSelectedId ? 'selected' : ''}" data-id="${s.id}">
+      <div class="nc-item-title">${escapeHtml(s.name)}
+        ${s.builtin ? '<span class="hint">builtin</span>' : ''}</div>
+      <div class="nc-item-meta">
+        <span>${escapeHtml(catLabel[s.category] || s.category || 'custom')} · ${escapeHtml(s.shell || 'sh')}</span>
+      </div>
+    </div>`).join('');
+  box.querySelectorAll('.nc-item').forEach((el) => {
+    el.addEventListener('click', () => { scriptSelectedId = el.dataset.id; renderScriptList(); renderScriptDetail(); });
+  });
+}
+
+async function renderScriptDetail() {
+  const s = scriptCache.find((x) => x.id === scriptSelectedId);
+  const connSel = document.getElementById('script-conn');
+  if (connSel.options.length === 0) await fillScriptConns();
+  if (!s) {
+    document.getElementById('script-name').value = '';
+    document.getElementById('script-desc').value = '';
+    document.getElementById('script-body').value = '';
+    return;
+  }
+  document.getElementById('script-name').value = s.name || '';
+  document.getElementById('script-shell').value = s.shell || 'sh';
+  document.getElementById('script-timeout').value = s.timeout || 120;
+  document.getElementById('script-desc').value = s.description || '';
+  document.getElementById('script-body').value = s.body || '';
+  document.getElementById('script-reset').disabled = !s.builtin;
+  document.getElementById('script-delete').disabled = !!s.builtin;
+}
+
+async function fillScriptConns() {
+  const sel = document.getElementById('script-conn');
+  try {
+    const res = await fetch('/api/connections');
+    const data = await res.json();
+    const conns = (data || []).filter((c) => c.type === 'ssh');
+    sel.innerHTML = conns.map((c) =>
+      `<option value="${c.id}">${escapeHtml(c.name)} · ${escapeHtml(c.username || '')}@${escapeHtml(c.host)}</option>`).join('')
+      || `<option value="">${I18N.lang === 'en' ? 'No SSH connections' : '没有 SSH 连接'}</option>`;
+  } catch (e) {
+    sel.innerHTML = '<option value="">加载失败</option>';
+  }
+}
+
+async function saveScript() {
+  const id = scriptSelectedId;
+  const cur = scriptCache.find((x) => x.id === id);
+  const body = {
+    name: document.getElementById('script-name').value.trim(),
+    shell: document.getElementById('script-shell').value,
+    timeout: parseInt(document.getElementById('script-timeout').value || '120', 10),
+    description: document.getElementById('script-desc').value,
+    body: document.getElementById('script-body').value,
+    category: cur ? cur.category : 'custom',
+  };
+  if (!body.name) { alert(I18N.lang === 'en' ? 'Name is required' : '请填写名称'); return; }
+  const url = id ? `/api/scripts/${id}` : '/api/scripts';
+  const res = await fetch(url, {
+    method: id ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { alert((I18N.lang === 'en' ? 'Save failed: ' : '保存失败：') + (data.error || res.statusText)); return; }
+  await loadScripts(data.script && data.script.id);
+}
+
+async function resetScript() {
+  if (!scriptSelectedId) return;
+  if (!confirm(I18N.lang === 'en' ? 'Restore this builtin script to default?' : '把该内置脚本恢复成默认内容？')) return;
+  const res = await fetch(`/api/scripts/${scriptSelectedId}/reset`, { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(data.error || res.statusText); return; }
+  await loadScripts(scriptSelectedId);
+}
+
+async function deleteScript() {
+  if (!scriptSelectedId) return;
+  if (!confirm(I18N.lang === 'en' ? 'Delete this script?' : '删除这个脚本？')) return;
+  const res = await fetch(`/api/scripts/${scriptSelectedId}`, { method: 'DELETE' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(data.error || res.statusText); return; }
+  scriptSelectedId = null;
+  await loadScripts();
+}
+
+async function runScript() {
+  if (scriptRunning) return;
+  const id = scriptSelectedId;
+  if (!id) return;
+  const connId = document.getElementById('script-conn').value;
+  if (!connId) { alert(I18N.lang === 'en' ? 'Select an SSH connection first' : '请先选择要执行的 SSH 连接'); return; }
+  const out = document.getElementById('script-output');
+  const meta = document.getElementById('script-out-meta');
+  const arg = document.getElementById('script-arg').value;
+  scriptRunning = true;
+  document.getElementById('script-run').disabled = true;
+  out.textContent = I18N.lang === 'en' ? '[running...]' : '[执行中...]';
+  meta.textContent = I18N.t('scripts.output');
+  try {
+    const res = await fetch(`/api/scripts/${id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connection_id: connId, arg }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      out.textContent = (I18N.lang === 'en' ? 'Failed: ' : '执行失败：') + (data.error || res.statusText);
+    } else {
+      const r = data.result || {};
+      out.textContent = r.output || '(no output)';
+      out.scrollTop = 0;
+      meta.textContent = `${data.conn.name} · exit=${r.exit_code} · ${r.duration}`;
+    }
+  } catch (e) {
+    out.textContent = String(e);
+  } finally {
+    scriptRunning = false;
+    document.getElementById('script-run').disabled = false;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('btn-scripts').addEventListener('click', openScriptsModal);
+  document.getElementById('scripts-new-btn').addEventListener('click', () => {
+    scriptSelectedId = null;
+    renderScriptList();
+    ['script-name', 'script-desc', 'script-body'].forEach((k) => { document.getElementById(k).value = ''; });
+    document.getElementById('script-shell').value = 'sh';
+    document.getElementById('script-timeout').value = 120;
+    document.getElementById('script-reset').disabled = true;
+    document.getElementById('script-delete').disabled = true;
+    document.getElementById('script-name').focus();
+  });
+  document.getElementById('script-save').addEventListener('click', saveScript);
+  document.getElementById('script-reset').addEventListener('click', resetScript);
+  document.getElementById('script-delete').addEventListener('click', deleteScript);
+  document.getElementById('script-run').addEventListener('click', runScript);
+  document.getElementById('script-out-clear').addEventListener('click', () => {
+    document.getElementById('script-output').textContent = '';
+  });
+  document.getElementById('script-out-copy').addEventListener('click', async () => {
+    const txt = document.getElementById('script-output').textContent;
+    try { await navigator.clipboard.writeText(txt); } catch (e) {}
+  });
+  document.getElementById('script-body').addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = e.target;
+      const s = el.selectionStart;
+      el.value = el.value.slice(0, s) + '  ' + el.value.slice(el.selectionEnd);
+      el.selectionStart = el.selectionEnd = s + 2;
+    }
+  });
+});
+
+// =====================================================================
+// 左侧抽屉：Hack-Tools（hktdist）
+// =====================================================================
+
+function hktOpen() { return document.getElementById('hkt-drawer').classList.contains('open'); }
+
+function toggleHkt(force) {
+  const drawer = document.getElementById('hkt-drawer');
+  const open = force == null ? !drawer.classList.contains('open') : force;
+  drawer.classList.toggle('open', open);
+  if (open) {
+    const frame = document.getElementById('hkt-frame');
+    if (!frame.src && frame.dataset.src) frame.src = frame.dataset.src; // 首次展开才加载
+  }
+  try { localStorage.setItem('rcm.hktOpen', open ? '1' : '0'); } catch (e) {}
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('hkt-handle').addEventListener('click', () => toggleHkt());
+  document.getElementById('hkt-close').addEventListener('click', () => toggleHkt(false));
+
+  // 从左边缘右滑唤出 / 向右滑收起
+  let sx = 0, sy = 0, tracking = false;
+  document.addEventListener('touchstart', (e) => {
+    const t0 = e.touches[0];
+    sx = t0.clientX; sy = t0.clientY;
+    tracking = sx <= 24 || (hktOpen() && sx <= 300);
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!tracking) return;
+    const t0 = e.changedTouches[0];
+    const dx = t0.clientX - sx;
+    const dy = Math.abs(t0.clientY - sy);
+    tracking = false;
+    if (dy > 60) return;
+    if (dx > 60) toggleHkt(true);
+    else if (dx < -60) toggleHkt(false);
+  }, { passive: true });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && hktOpen()) toggleHkt(false);
+  });
+
+  let open = false;
+  try { open = localStorage.getItem('rcm.hktOpen') === '1'; } catch (e) {}
+  if (open) toggleHkt(true);
+});

@@ -133,7 +133,7 @@ Manage a set of TCP listeners right in the browser: treat incoming connections a
 
 - **Entry points**: three ways to create a listener — ① the toolbar's "+ new connection" with type "Netcat listener (Web Netcat)", configuring listen port, mode, auto command set and rules in the dialog; ② "+ new listener" inside the toolbar's "network listeners" dialog (with the full set of advanced parameters); ③ after saving, a listener appears in the card area like any other connection, with start/stop / edit / delete on the card and a click-through to listener details and the session terminal.
 - **Listener management**: any port, any mode; create / edit / start / stop / delete. Configuration persists in `data/netcat.json`; listeners with "start immediately after saving" are restored automatically when the service restarts. Two listeners cannot share a port, and a bind failure shows the reason in the UI.
-- **Browser terminal**: every incoming connection is a session; click "terminal" to operate it in the page with xterm. On entry it replays that session's earlier output (up to 512 KB), then streams bidirectionally in real time. Below the terminal there is a command input box that sends on Enter (falling back to REST `exec` when the WebSocket is unavailable). Closing a session closes the TCP connection immediately.
+- **Multi-session windows**: every incoming connection is a session, and every session gets its **own floating window** — several reverse shells can be operated at the same time, each with an independent xterm. Windows are draggable, resizable (bottom-right corner), stack by click order, and can be tiled into a grid with "tile windows". A newly arrived connection pops its window automatically (toggle it with "auto-open new sessions"); closing a window keeps the TCP session alive, "kill session" closes it. On open a window replays that session's earlier output (up to 512 KB) and then streams bidirectionally in real time. Each window also has a command input box that sends on Enter (falling back to REST `exec` when the WebSocket is unavailable).
 - **Auto command set** (`shell` mode): commands are sent automatically after the connection is established, one per line:
   - `id` — send immediately;
   - `uname -a | 300` — wait 300 ms before sending;
@@ -259,6 +259,28 @@ Seed listeners (created on first start; redis / ldap / http / rmi start automati
 
 - `NETCAT_PUBLIC_HOST`: the externally visible host used to build the LDAP `javaCodeBase`, `127.0.0.1` by default; when attacking from a container or LAN, set it in `.env` or the environment to a local IP the target can reach, e.g. `NETCAT_PUBLIC_HOST=192.168.0.123`.
 - The Docker deployment already maps `8888 / 6379 / 1389 / 8090 / 1099` and `9000-9010`; change `docker-compose.yml` together if you change ports.
+
+### Incident response scripts
+
+A small, editable script centre that pushes read-only triage commands to any SSH connection and shows the output in the page. Scripts are plain text you can edit online; `sh` / `bash` / `python3` / `perl` are supported, and the argument box is passed as `$1` (e.g. the scan root).
+
+- **WebShell hunt** (`sh`): four-way cross-check over a web root — ① files whose `mtime` is later than their `ctime` (a classic sign of a back-filled timestamp), ② high-risk keyword density (`eval(`, `assert(`, `base64_decode`, `shell_exec`, `Runtime.getRuntime`, `ProcessBuilder` …), ③ files modified in the last 7 days, ④ suspicious one-liners under 2 KB. Prints a summary you can act on.
+- **Listening ports and processes** (`sh`): `ss -tulnp` → `netstat` → `lsof` fallback chain, then reverses every pid to its executable path, user and full command line; on macOS/BSD it uses `lsof` and `ps` because `/proc` does not exist.
+- **Persistence audit** (`sh`): `authorized_keys` (with permissions and mtime), crontabs, recently added systemd units, `rc.local` / `ld.so.preload` / `profile.d`, and user-level autostart entries with suspicious `curl|wget|base64|nc` patterns.
+- **Editing**: the left list holds built-ins (marked `builtin`) and your own scripts. Save creates a new script or updates the selected one; built-ins can be "restore default"d but not deleted; "delete" only applies to custom ones. Timeout is per script (default 120 s, max 1800 s) and output is capped at 4 MB.
+- **Storage**: `data/scripts.json`. Built-in scripts carry a revision number so a code upgrade refreshes them automatically, while your own scripts are never touched.
+
+### Hack-Tools drawer
+
+The left edge carries a drawer with [Hack-Tools](https://github.com/LasCC/Hack-Tools) (bundled from `hktdist`, served at `/hktdist/`), handy for copying payloads and one-liners while working in a session.
+
+- Click the `🛠` tab (or swipe right from the left edge on touch screens) to open it, `✕` or `Esc` to hide; click the tab again to toggle.
+- The iframe loads lazily — nothing is fetched until the first open — and the open/closed state is remembered in `localStorage`.
+- `↗` opens it in its own tab if you need more room.
+
+### Internationalization
+
+The UI ships with Chinese and English. The `EN` / `中` button in the toolbar switches instantly and the choice is stored in `localStorage`; static labels use `data-i18n` keys, dynamically rendered text is matched against a phrase dictionary, and anything not yet translated falls back to Chinese rather than showing a key.
 
 > Listener ports are **services exposed to the network**: start and stop them only in the environment you need, and stop them when you are done. Do not expose shell / LDAP / Redis listeners to the public internet without protection. Any incoming session can be taken over by anyone who opens this page, so add access control yourself (reverse-proxy auth, VPN, security groups).
 
@@ -556,6 +578,7 @@ data/
 ├── screenshots/          # card backgrounds: <connection-id>_<nanosecond-timestamp>.jpg|png (only the latest per connection is kept)
 ├── netcat.json           # Web Netcat listener config (ports, modes, rules, auto command sets)
 ├── netcat-payloads/      # payloads referenced by rules / CodeBase (seeded from the repo's payloads/ at startup)
+├── scripts.json          # incident-response scripts (built-ins + your own; output goes back to the browser only)
 ```
 
 The repository's top-level `payloads/` is the payload source shipped with the image (`exp.so`, `Exploit.class`, `spark-rce.jar`, `cc1/cc6/cc9/cb1`, …), see "Built-in Exp payloads".
@@ -651,6 +674,10 @@ The file is re-read on every request, so **editing the JSON directly also works*
 | GET/DELETE | `/api/netcat/sessions`, `/api/netcat/sessions/:id` | all sessions / disconnect a session |
 | POST | `/api/netcat/sessions/:id/exec` | run a command in a session (`{"cmd":"id"}`) |
 | GET/POST/DELETE | `/api/netcat/payloads`, `/api/netcat/payloads/:name` | list / upload (multipart `file`) / delete payload files |
+| GET/POST | `/api/scripts` | incident-response script list / create |
+| GET/PUT/DELETE | `/api/scripts/:id` | read / update / delete a script (built-ins cannot be deleted) |
+| POST | `/api/scripts/:id/reset` | restore a built-in script to its default content |
+| POST | `/api/scripts/:id/run` | run a script on an SSH connection (`{"connection_id":"…","arg":"/var/www"}`) and return its output, exit code and duration |
 | WS | `/ws/ssh/:id?cwd=…`, `/ws/vnc/:id`, `/ws/guacamole/:id`, `/ws/telnet/:id` | SSH / VNC / RDP / Telnet session channels; the SSH `cwd` parameter is deprecated (accepted for compatibility but ignored: no exec and no command injection based on it) |
 | WS | `/ws/netcat/:sessionId` | attach the browser terminal to an nc session (replay history first, then stream both ways) |
 

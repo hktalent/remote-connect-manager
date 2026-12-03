@@ -17,6 +17,7 @@ import (
 	"remote-connect-manager/internal/rdp"
 	"remote-connect-manager/internal/rdpdrive"
 	"remote-connect-manager/internal/screenshot"
+	"remote-connect-manager/internal/scripts"
 	sftpx "remote-connect-manager/internal/sftp"
 	"remote-connect-manager/internal/ssh"
 	"remote-connect-manager/internal/tunnel"
@@ -69,6 +70,10 @@ func main() {
 	// Web Netcat：监听端口配置持久化在 data/netcat.json，payload 在 data/netcat-payloads
 	if err := netcat.Init(filepath.Join(dataDir, "netcat.json")); err != nil {
 		log.Fatalf("init netcat: %v", err)
+	}
+	// 应急排查脚本中心：内置脚本 + 用户自定义脚本落在 data/scripts.json
+	if err := scripts.Init(filepath.Join(dataDir, "scripts.json")); err != nil {
+		log.Fatalf("init scripts: %v", err)
 	}
 	// 启动时自动把 ~/.ssh 下的私钥导入密钥库，供界面选择
 	if imported, skipped, dir := keys.ImportFromSSH(); len(imported) > 0 || len(skipped) > 0 {
@@ -136,6 +141,8 @@ func main() {
 
 	// Web Netcat（监听端口 / 反弹 shell / 特征应答）
 	netcat.Register(api, r)
+	// 应急排查脚本中心（webshell 定位 / 端口进程 / 持久化检查）
+	scripts.Register(api)
 
 	// WebSocket endpoints
 	r.GET("/ws/ssh/:id", ssh.HandleSSH)
