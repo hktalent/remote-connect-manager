@@ -5,7 +5,7 @@
  * 模板　：/Users/51pwn/MyWork/site-links/footer.template.js
  * 重新生成：python3 /Users/51pwn/MyWork/site-links/sync.py
  *
- * 生成时间：2026-11-27 18:10:47　版本：20261127a　站点：remote-connect-manager
+ * 生成时间：2026-12-03 18:22:18　版本：20261127b　站点：remote-connect-manager
  */
 (function () {
   var CFG = {
@@ -43,6 +43,11 @@
       {
         "label": "见到你",
         "href": "https://vi.51pwn.com",
+        "external": true
+      },
+      {
+        "label": "音乐",
+        "href": "https://m.51pwn.com",
         "external": true
       },
       {
