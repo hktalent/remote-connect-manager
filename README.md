@@ -289,10 +289,13 @@ The left edge carries a drawer with [Hack-Tools](https://github.com/LasCC/Hack-T
 - Click the `🛠` tab (or swipe right from the left edge on touch screens) to open it, `✕` or `Esc` to hide; click the tab again to toggle.
 - The iframe loads lazily — nothing is fetched until the first open — and the open/closed state is remembered in `localStorage`.
 - `↗` opens it in its own tab if you need more room.
+- **Resize**: drag the thin handle on the panel's right edge (the cursor turns into `↔`) to widen or narrow it — 260 px up to 96% of the viewport; double-click the handle to go back to the 420 px default. The width is remembered in `localStorage`.
 
 ### Internationalization
 
 The UI ships with Chinese and English. The `EN` / `中` button in the toolbar switches instantly and the choice is stored in `localStorage`; static labels use `data-i18n` keys, dynamically rendered text is matched against a phrase dictionary, and anything not yet translated falls back to Chinese rather than showing a key.
+
+The **About** dialog follows the same setting: it loads `README.md` when the UI is English and `README.zh-CN.md` when it is Chinese, and switching language while the dialog is open re-renders it in place.
 
 > Listener ports are **services exposed to the network**: start and stop them only in the environment you need, and stop them when you are done. Do not expose shell / LDAP / Redis listeners to the public internet without protection. Any incoming session can be taken over by anyone who opens this page, so add access control yourself (reverse-proxy auth, VPN, security groups).
 

@@ -1769,23 +1769,36 @@ function toggleFullscreen() {
 // ====== 关于（渲染 README） ======
 const REPO_URL = 'https://github.com/hktalent/remote-connect-manager';
 
-async function openAboutModal() {
+// 当前界面语言 -> README 版本；中文界面读 README.zh-CN.md，其余读英文主版本
+function readmeLang() {
+  return (window.I18N && I18N.lang === 'en') ? 'en' : 'zh';
+}
+
+async function openAboutModal(force) {
   document.getElementById('about-modal').classList.remove('hidden');
   const box = document.getElementById('readme-content');
-  if (box.dataset.loaded === '1') return;
+  const want = readmeLang();
+  // 已经加载过同一语言就不重复请求；切换语言后强制重取
+  if (!force && box.dataset.loadedLang === want) return;
+  box.dataset.loadedLang = '';
   try {
-    const res = await fetch('/api/readme?lang=zh');
+    const res = await fetch('/api/readme?lang=' + want, { cache: 'no-store' });
     const data = await res.json();
     box.innerHTML = renderMarkdown(data.markdown || '');
-    box.dataset.loaded = '1';
+    box.dataset.loadedLang = want;
   } catch (e) {
-    box.textContent = 'README 加载失败：' + e.message;
+    box.textContent = (want === 'en' ? 'Failed to load README: ' : 'README 加载失败：') + e.message;
   }
 }
 
 function closeAboutModal() {
   document.getElementById('about-modal').classList.add('hidden');
 }
+
+document.addEventListener('i18n:changed', () => {
+  const m = document.getElementById('about-modal');
+  if (m && !m.classList.contains('hidden')) openAboutModal(true);
+});
 
 function escapeHTML(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -3802,6 +3815,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function hktOpen() { return document.getElementById('hkt-drawer').classList.contains('open'); }
 
+// 抽屉宽度：默认 420px，可拖拽调整，记住上次的值
+const HKT_W_KEY = 'rcm.hktWidth';
+const HKT_W_DEFAULT = 420;
+const HKT_W_MIN = 260;
+
+function hktMaxWidth() {
+  return Math.max(HKT_W_MIN, Math.round(window.innerWidth * 0.96));
+}
+
+function hktSetWidth(px, persist) {
+  const w = Math.min(Math.max(Math.round(px), HKT_W_MIN), hktMaxWidth());
+  document.documentElement.style.setProperty('--hkt-w', w + 'px');
+  if (persist) { try { localStorage.setItem(HKT_W_KEY, String(w)); } catch (e) {} }
+  return w;
+}
+
+function hktInitWidth() {
+  let w = HKT_W_DEFAULT;
+  try { const v = Number(localStorage.getItem(HKT_W_KEY)); if (v > 0) w = v; } catch (e) {}
+  hktSetWidth(w, false);
+  // 窗口变窄时把宽度收回可用范围，避免抽屉铺满屏幕
+  window.addEventListener('resize', () => {
+    const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hkt-w')) || HKT_W_DEFAULT;
+    hktSetWidth(cur, false);
+  });
+}
+
 function toggleHkt(force) {
   const drawer = document.getElementById('hkt-drawer');
   const open = force == null ? !drawer.classList.contains('open') : force;
@@ -3816,6 +3856,35 @@ function toggleHkt(force) {
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('hkt-handle').addEventListener('click', () => toggleHkt());
   document.getElementById('hkt-close').addEventListener('click', () => toggleHkt(false));
+  hktInitWidth();
+
+  // 右侧把手：鼠标（以及笔/触屏）左右拖动改宽度，双击恢复默认
+  const rz = document.getElementById('hkt-resizer');
+  const drawerEl = document.getElementById('hkt-drawer');
+  rz.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { rz.setPointerCapture(e.pointerId); } catch (err) {}
+    rz.classList.add('dragging');
+    drawerEl.classList.add('resizing');
+    document.body.classList.add('hkt-dragging');
+    const move = (ev) => hktSetWidth(ev.clientX, false);
+    const up = () => {
+      rz.classList.remove('dragging');
+      drawerEl.classList.remove('resizing');
+      document.body.classList.remove('hkt-dragging');
+      try { rz.releasePointerCapture(e.pointerId); } catch (err) {}
+      const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hkt-w')) || HKT_W_DEFAULT;
+      try { localStorage.setItem(HKT_W_KEY, String(Math.round(cur))); } catch (err) {}
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    move(e);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+  rz.addEventListener('dblclick', () => hktSetWidth(HKT_W_DEFAULT, true));
 
   // 从左边缘右滑唤出 / 向右滑收起
   let sx = 0, sy = 0, tracking = false;

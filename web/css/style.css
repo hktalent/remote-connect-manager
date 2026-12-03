@@ -1258,10 +1258,11 @@ body {
 }
 .hkt-handle:hover { background: #242c36; }
 .hkt-handle-text { font-size: 11px; color: #8b96a3; }
-.hkt-drawer.open .hkt-handle { left: 420px; }
+:root { --hkt-w: 420px; }
+.hkt-drawer.open .hkt-handle { left: var(--hkt-w); }
 .hkt-panel {
   position: fixed; left: 0; top: 0; bottom: 0;
-  width: 420px; max-width: 92vw;
+  width: var(--hkt-w); max-width: 96vw;
   z-index: 4201;
   background: #fff;
   border-right: 1px solid #2d3540;
@@ -1283,6 +1284,24 @@ body {
   line-height: 1; cursor: pointer; padding: 0 2px;
 }
 .hkt-frame { flex: 1; width: 100%; border: none; background: #fff; }
+
+/* 右侧拖拽把手：鼠标左右拖动改变抽屉宽度 */
+.hkt-resizer {
+  position: absolute; top: 0; right: -4px; bottom: 0; width: 10px;
+  cursor: col-resize; z-index: 6; touch-action: none;
+}
+.hkt-resizer::after {
+  content: ''; position: absolute; top: 50%; right: 4px;
+  width: 3px; height: 56px; margin-top: -28px;
+  background: #38424f; border-radius: 2px;
+  opacity: 0; transition: opacity .15s;
+}
+.hkt-drawer.open .hkt-resizer:hover::after,
+.hkt-resizer.dragging::after { opacity: 1; background: #5b7091; }
+/* 拖动过程中关掉过渡，跟手 */
+.hkt-drawer.resizing .hkt-panel,
+.hkt-drawer.resizing .hkt-handle { transition: none; }
+body.hkt-dragging { cursor: col-resize; user-select: none; }
 
 /* ===================== 应急排查脚本中心 ===================== */
 .scripts-modal { width: min(1200px, 95vw); max-width: min(1200px, 95vw); height: 84vh; display: flex; flex-direction: column; }
