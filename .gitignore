@@ -9,6 +9,10 @@ data/
 *.db-journal
 *.log
 up.sh
+# Hack-Tools 上游源码/依赖构建缓存（scripts/hktdist.sh）
+.cache/
+node_modules/
+
 # 临时文件
 tmp/
 *.tmp

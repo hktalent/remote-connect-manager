@@ -1,0 +1,3 @@
+# 固定 Hack-Tools 上游版本（LasCC/HackTools 的 tag / 分支 / commit）
+# latest = 每次构建都向上游查最新 release
+latest

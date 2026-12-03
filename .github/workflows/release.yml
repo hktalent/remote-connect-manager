@@ -20,8 +20,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ===== Hack-Tools 前端（web/hktdist）=====
+  # 每次发布都从上游 LasCC/HackTools 拉最新 release 的源码重新构建，
+  # 产物作为 artifact 给下面所有编译任务复用（避免 5 个 matrix 各自 npm install）。
+  hktdist:
+    name: build hktdist (LasCC/HackTools)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Hack-Tools from upstream
+        run: |
+          chmod +x scripts/hktdist.sh
+          ./scripts/hktdist.sh --force
+          du -sh web/hktdist
+          cat web/hktdist/.hktdist.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hktdist
+          path: web/hktdist
+          if-no-files-found: error
+
   build:
     name: build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: hktdist
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -36,6 +63,12 @@ jobs:
       VERSION: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+
+      # 用刚从上游最新版本重建的产物覆盖仓库内快照，保证发布二进制里是最新版
+      - uses: actions/download-artifact@v4
+        with:
+          name: hktdist
+          path: web/hktdist
 
       - uses: actions/setup-go@v5
         with:
@@ -85,6 +118,7 @@ jobs:
   # 纯 Go、无 CGO，三个平台都在 ubuntu runner 上交叉编译。
   desktop:
     name: desktop ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: hktdist
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -99,6 +133,12 @@ jobs:
       VERSION: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+
+      # 用刚从上游最新版本重建的产物覆盖仓库内快照，保证发布二进制里是最新版
+      - uses: actions/download-artifact@v4
+        with:
+          name: hktdist
+          path: web/hktdist
 
       - uses: actions/setup-go@v5
         with:

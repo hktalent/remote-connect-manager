@@ -175,6 +175,13 @@ func main() {
 			ct = "image/png"
 		case len(path) > 5 && path[len(path)-4:] == ".svg":
 			ct = "image/svg+xml"
+		// Hack-Tools（web/hktdist）里还有 manifest / 图标 / 字体
+		case len(path) > 5 && path[len(path)-5:] == ".json":
+			ct = "application/json"
+		case len(path) > 4 && path[len(path)-3:] == ".ico":
+			ct = "image/x-icon"
+		case len(path) > 5 && path[len(path)-4:] == ".woff":
+			ct = "font/woff"
 		}
 		// 前端资源随版本频繁变化，禁用缓存，避免浏览器一直用旧的 app.js
 		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
