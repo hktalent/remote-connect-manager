@@ -135,6 +135,25 @@ fi
 
 cd "$WORK"
 
+# ---- 构建配置修补 ----------------------------------------------------------
+# 上游 webpack.config.js 把 react-dom 别名指向 @hot-loader/react-dom@17（热重载用），
+# 这会把一份 React 17 打进产物；antd 5 运行时取不到 React.useInsertionEffect，
+# 页面直接白屏。生产/嵌入用不到热重载，构建前去掉该别名和 React Refresh 插件。
+node <<'PATCHJS'
+const fs = require('fs');
+const path = 'webpack.config.js';
+if (!fs.existsSync(path)) process.exit(0);
+let s = fs.readFileSync(path, 'utf8');
+const before = s;
+s = s.replace(/\s*'react-dom'\s*:\s*'@hot-loader\/react-dom'\s*,?/, '');
+s = s.replace(/\s*new ReactRefreshWebpackPlugin\(\),/, '');
+s = s.replace(/\s*const ReactRefreshWebpackPlugin = require\('@pmmmwh\/react-refresh-webpack-plugin'\);/, '');
+if (s !== before) {
+  fs.writeFileSync(path, s);
+  console.log('[hktdist] 已修补 webpack.config.js：去掉 react-dom→hot-loader 别名（避免混入 React 17）');
+}
+PATCHJS
+
 # ---- 依赖钉版 --------------------------------------------------------------
 # 上游没有 lock 文件，且依赖全是 ^ 范围，今天直接装会拉到不兼容的新版本：
 #   · antd 5.1.0 与 @ant-design/pro-card 的 peer 要求冲突（npm 直接 ERESOLVE）
