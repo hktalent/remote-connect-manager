@@ -2762,6 +2762,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const tile = document.getElementById('nc-tile-btn');
   if (tile) tile.addEventListener('click', tileNcWindows);
 
+  // 有小窗口时右下角出现一条窗口工具栏
+  const bar = document.getElementById('nc-win-bar');
+  if (bar) {
+    bar.querySelector('[data-act="tile"]').addEventListener('click', tileNcWindows);
+    bar.querySelector('[data-act="cascade"]').addEventListener('click', cascadeNcWindows);
+    bar.querySelector('[data-act="closeall"]').addEventListener('click', () => {
+      if (ncWindows.size && confirm(I18N.lang === 'en' ? 'Close all windows? Sessions stay alive.' : '关闭全部窗口？会话仍然保留。')) closeAllNcWindows();
+    });
+  }
+
   // 窗口尺寸变化后全部重新适配
   window.addEventListener('resize', () => {
     ncWindows.forEach((w) => { try { w.fit.fit(); } catch (e) {} });
@@ -3298,8 +3308,9 @@ function openNcTerminal(sessionId, opts) {
       <span class="nc-win-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
       <span class="nc-win-sub">${escapeHtml(sub)}</span>
       <span class="nc-win-btns">
+        <button data-act="max" title="${t('nc.win.max')}">□</button>
         <button data-act="kill" class="danger">${t('nc.win.kill')}</button>
-        <button data-act="close" title="关闭窗口（会话保持）">✕</button>
+        <button data-act="close" title="${t('nc.win.close')}">✕</button>
       </span>
     </div>
     <div class="nc-win-body"></div>
@@ -3386,6 +3397,11 @@ function openNcTerminal(sessionId, opts) {
   // --- 按钮 ---
   el.querySelector('[data-act="close"]').addEventListener('click', () => closeNcWindow(sessionId));
   el.querySelector('[data-act="kill"]').addEventListener('click', () => killNcTerminal(sessionId));
+  el.querySelector('[data-act="max"]').addEventListener('click', () => toggleMaxNcWindow(sessionId));
+  head.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button')) return;
+    toggleMaxNcWindow(sessionId);
+  });
   const cmdInput = el.querySelector('.nc-win-cmd');
   const send = async () => {
     const cmd = cmdInput.value;
@@ -3409,6 +3425,7 @@ function openNcTerminal(sessionId, opts) {
   el.addEventListener('pointerdown', () => { el.style.zIndex = ++ncZ; });
 
   setTimeout(() => { try { fit.fit(); } catch (e) {} }, 80);
+  updateNcWinBar();
   return win;
 }
 
@@ -3420,6 +3437,7 @@ function closeNcWindow(sessionId) {
   try { w.ro && w.ro.disconnect(); } catch (e) {}
   w.el.remove();
   ncWindows.delete(sessionId);
+  updateNcWinBar();
 }
 
 function closeAllNcWindows() {
@@ -3433,26 +3451,115 @@ async function killNcTerminal(sessionId) {
   loadNcDetail();
 }
 
+// 记住并清除「最大化」标记，供平铺/层叠前统一复位
+function clearMax(win) {
+  win.maximized = false;
+  win.el.classList.remove('maxed');
+  win.prev = null;
+  const btn = win.el.querySelector('[data-act="max"]');
+  if (btn) { btn.textContent = '□'; btn.title = t('nc.win.max'); }
+}
+
+// 放大：铺满可视区；再点一次或双击标题栏还原
+function toggleMaxNcWindow(sessionId) {
+  const win = ncWindows.get(sessionId);
+  if (!win) return;
+  if (win.maximized) { restoreNcWindow(win); return; }
+  win.prev = {
+    left: win.el.style.left, top: win.el.style.top,
+    width: win.el.style.width, height: win.el.style.height,
+  };
+  win.maximized = true;
+  win.el.classList.add('maxed');
+  win.el.style.left = '8px';
+  win.el.style.top = '8px';
+  win.el.style.width = (window.innerWidth - 16) + 'px';
+  win.el.style.height = (window.innerHeight - 16) + 'px';
+  win.el.style.zIndex = ++ncZ;
+  const btn = win.el.querySelector('[data-act="max"]');
+  if (btn) { btn.textContent = '❐'; btn.title = t('nc.win.restore'); }
+  setTimeout(() => { try { win.fit.fit(); } catch (e) {} }, 30);
+}
+
+function restoreNcWindow(win) {
+  if (!win || !win.maximized) return;
+  const p = win.prev || {};
+  win.maximized = false;
+  win.el.classList.remove('maxed');
+  if (p.left) win.el.style.left = p.left;
+  if (p.top) win.el.style.top = p.top;
+  if (p.width) win.el.style.width = p.width;
+  if (p.height) win.el.style.height = p.height;
+  const btn = win.el.querySelector('[data-act="max"]');
+  if (btn) { btn.textContent = '□'; btn.title = t('nc.win.max'); }
+  win.prev = null;
+  setTimeout(() => { try { win.fit.fit(); } catch (e) {} }, 30);
+}
+
+function restoreAllMax() {
+  ncWindows.forEach((w) => { if (w.maximized) restoreNcWindow(w); });
+}
+
 // 把窗口排成网格，方便同时盯多个目标
 function tileNcWindows() {
   const wins = Array.from(ncWindows.values());
   if (!wins.length) return;
-  const cols = Math.ceil(Math.sqrt(wins.length));
-  const rows = Math.ceil(wins.length / cols);
+  restoreAllMax();
+  const n = wins.length;
   const gap = 8;
-  const top = 64;
+  const top = 60;
+  // 列数不能多到把单元格压得比最小宽度还窄（否则会互相重叠）
+  const minCell = 260;
+  const maxCols = Math.max(1, Math.floor((window.innerWidth - gap) / (minCell + gap)));
+  const cols = Math.min(Math.ceil(Math.sqrt(n)), maxCols);
+  const rows = Math.ceil(n / cols);
   const w = Math.floor((window.innerWidth - gap * (cols + 1)) / cols);
   const h = Math.floor((window.innerHeight - top - gap * (rows + 1)) / rows);
   wins.forEach((win, i) => {
     const c = i % cols;
     const r = Math.floor(i / cols);
-    win.el.style.left = (gap + c * (w + gap)) + 'px';
+    // 最后一行不满时横向居中，看起来更整齐
+    const inRow = Math.min(cols, n - r * cols);
+    const rowW = inRow * w + (inRow - 1) * gap;
+    const offsetX = (window.innerWidth - rowW) / 2;
+    win.el.style.left = (offsetX + c * (w + gap)) + 'px';
     win.el.style.top = (top + gap + r * (h + gap)) + 'px';
     win.el.style.width = w + 'px';
     win.el.style.height = h + 'px';
     win.el.style.zIndex = ++ncZ;
-    try { win.fit.fit(); } catch (e) {}
   });
+  setTimeout(() => { wins.forEach((w2) => { try { w2.fit.fit(); } catch (e) {} }); }, 30);
+  updateNcWinBar();
+}
+
+// 层叠：斜向叠放，保留标题栏可点
+function cascadeNcWindows() {
+  const wins = Array.from(ncWindows.values());
+  if (!wins.length) return;
+  restoreAllMax();
+  const gap = 26;
+  const w = Math.max(420, Math.min(760, window.innerWidth - 80));
+  const h = Math.max(280, Math.min(500, window.innerHeight - 140));
+  wins.forEach((win, i) => {
+    const k = i % 7;
+    win.el.style.left = (24 + k * gap) + 'px';
+    win.el.style.top = (64 + k * gap) + 'px';
+    win.el.style.width = w + 'px';
+    win.el.style.height = h + 'px';
+    win.el.style.zIndex = ++ncZ;
+  });
+  setTimeout(() => { wins.forEach((w2) => { try { w2.fit.fit(); } catch (e) {} }); }, 30);
+  updateNcWinBar();
+}
+
+// 底部工具栏：窗口数量 + 平铺 / 层叠 / 全部关闭
+function updateNcWinBar() {
+  const bar = document.getElementById('nc-win-bar');
+  if (!bar) return;
+  const n = ncWindows.size;
+  bar.classList.toggle('hidden', n === 0);
+  const cnt = document.getElementById('nc-win-count');
+  if (cnt) cnt.textContent = I18N.lang === 'en' ? `${n} window${n > 1 ? 's' : ''}` : `${n} 个窗口`;
 }
 
 // 轮询：新会话自动弹窗。首次轮询只建立基线，不给已有会话弹窗。
@@ -3725,7 +3832,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }, { passive: true });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && hktOpen()) toggleHkt(false);
+    if (e.key !== 'Escape') return;
+    if (hktOpen()) { toggleHkt(false); return; }
+    // 没有抽屉可收时，Esc 用来把放大的窗口还原
+    let had = false;
+    ncWindows.forEach((w) => { if (w.maximized) had = true; });
+    if (had) restoreAllMax();
   });
 
   let open = false;

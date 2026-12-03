@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.title">远程连接管理器</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<link rel="stylesheet" href="/css/style.css?v=20261203a">
+<link rel="stylesheet" href="/css/style.css?v=20261203b">
 </head>
 <body>
 <div id="app">
@@ -413,6 +413,14 @@
 <!-- Web Netcat 多会话窗口容器：每个反弹连接一个独立窗口，动态创建 -->
 <div id="nc-windows" class="nc-windows"></div>
 
+<!-- 窗口工具栏：有窗口时才出现 -->
+<div id="nc-win-bar" class="nc-win-bar hidden">
+  <span id="nc-win-count">0 个窗口</span>
+  <button data-act="tile" title="把所有窗口排成网格">平铺</button>
+  <button data-act="cascade" title="斜向层叠，保留标题栏">层叠</button>
+  <button data-act="closeall" class="danger" title="关闭全部窗口（会话保留）">全部关闭</button>
+</div>
+
 <!-- 应急排查脚本中心 -->
 <div id="scripts-modal" class="modal hidden">
   <div class="modal-content scripts-modal">
@@ -549,8 +557,8 @@
   import Guacamole from '/vendor/guacamole/guacamole-common.min.js';
   window.Guacamole = Guacamole;
 </script>
-<script src="/js/i18n.js?v=20261203a"></script>
+<script src="/js/i18n.js?v=20261203b"></script>
 <script src="/js/footer.js?v=20261127b"></script>
-<script src="/js/app.js?v=20261203a"></script>
+<script src="/js/app.js?v=20261203b"></script>
 </body>
 </html>
