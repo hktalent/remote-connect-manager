@@ -39,6 +39,20 @@
       'nc.win.send': '发送',
       'nc.win.cmd': '输入命令后回车发送（也可直接在终端里输入）',
       'nc.win.ended': '会话已结束',
+      'snip.title': '命令片段',
+      'snip.search': '搜索名称 / 分组 / 内容',
+      'snip.new': '+ 新建',
+      'snip.import': '批量导入',
+      'snip.export': '导出',
+      'snip.save': '保存',
+      'snip.cancel': '取消',
+      'snip.name': '名称',
+      'snip.group': '分组',
+      'snip.paste': '粘贴',
+      'snip.import.ok': '导入',
+      'snip.import.head': '每段以「## 名称 [分组]」开头，下面到下一个 ## 之前都是内容：',
+      'snip.hint': '单击片段名 = 粘贴（不回车）；Shift+单击 = 粘贴并回车',
+      'snip.btn': '命令片段：点名称粘贴到终端（Shift+点击直接执行）',
     },
     en: {
       'app.title': 'Remote Connect Manager',
@@ -70,6 +84,20 @@
       'nc.win.send': 'Send',
       'nc.win.cmd': 'Type a command and press Enter (or type directly in the terminal)',
       'nc.win.ended': 'Session ended',
+      'snip.title': 'Snippets',
+      'snip.search': 'Search name / group / content',
+      'snip.new': '+ New',
+      'snip.import': 'Bulk import',
+      'snip.export': 'Export',
+      'snip.save': 'Save',
+      'snip.cancel': 'Cancel',
+      'snip.name': 'Name',
+      'snip.group': 'Group',
+      'snip.paste': 'Paste',
+      'snip.import.ok': 'Import',
+      'snip.import.head': 'Each block starts with "## name [group]"; everything until the next ## is its content:',
+      'snip.hint': 'Click a snippet = paste (no Enter); Shift+Click = paste and run',
+      'snip.btn': 'Snippets: click a name to paste into the terminal (Shift+Click to run)',
     },
   };
 
@@ -266,6 +294,13 @@
         if (ph) el.setAttribute('placeholder', I18N.t(ph));
         const ti = el.getAttribute('data-i18n-title');
         if (ti) el.setAttribute('title', I18N.t(ti));
+      });
+      // 只翻译属性、没有主文案的元素（输入框 placeholder、纯图标按钮 title）
+      document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+        if (!el.hasAttribute('data-i18n')) el.setAttribute('placeholder', I18N.t(el.getAttribute('data-i18n-placeholder')));
+      });
+      document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+        if (!el.hasAttribute('data-i18n')) el.setAttribute('title', I18N.t(el.getAttribute('data-i18n-title')));
       });
     },
   };

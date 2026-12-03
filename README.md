@@ -270,6 +270,18 @@ A small, editable script centre that pushes read-only triage commands to any SSH
 - **Editing**: the left list holds built-ins (marked `builtin`) and your own scripts. Save creates a new script or updates the selected one; built-ins can be "restore default"d but not deleted; "delete" only applies to custom ones. Timeout is per script (default 120 s, max 1800 s) and output is capped at 4 MB.
 - **Storage**: `data/scripts.json`. Built-in scripts carry a revision number so a code upgrade refreshes them automatically, while your own scripts are never touched.
 
+### Command snippets (⚡ in the SSH session toolbar)
+
+A per-browser library of named snippets: give a name and a block of text, click the name, and that text is **pasted into the current SSH terminal** — exactly as if you had pasted it yourself, so you stay in control of when it runs.
+
+- **Click the name** = paste without pressing Enter; **Shift+Click** = paste and run (a trailing newline is added only if the snippet has none).
+- **New / Edit / Delete**: each snippet has a name, an optional group and multi-line content. `⌘/Ctrl+Enter` saves from the editor; `Tab` inserts two spaces.
+- **Bulk import**: every block starts with `## name [group]` and everything until the next `##` is its content — paste a whole script collection at once. Re-importing the same name+group updates it instead of duplicating.
+- **Export** writes the same `##` format to the clipboard, so a library can be moved between machines or into version control.
+- **Find fast**: search box matches name, group and content; the group dropdown filters. Handy when a library grows to hundreds of entries.
+- **Variables**: `${host}`, `${user}`, `${name}`, `${port}` are replaced with the current connection's values at paste time.
+- **Storage**: `localStorage` (`rcm.snippets.v1`), shared by all connections in this browser — nothing is sent to the server.
+
 ### Hack-Tools drawer
 
 The left edge carries a drawer with [Hack-Tools](https://github.com/LasCC/Hack-Tools) (bundled from `hktdist`, served at `/hktdist/`), handy for copying payloads and one-liners while working in a session.

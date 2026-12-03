@@ -719,7 +719,9 @@ function showViewer(sess) {
   document.getElementById('btn-sftp').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-tunnel').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-history').classList.toggle('hidden', type !== 'ssh');
+  document.getElementById('btn-snippets').classList.toggle('hidden', type !== 'ssh');
   hideHistoryPanel();
+  hideSnippetPanel();
   syncConnStatus();
   document.getElementById('session-viewer').classList.remove('hidden');
 }
@@ -1229,6 +1231,7 @@ function toggleHistoryPanel() {
   const sess = activeSession();
   if (!sess) return;
   historyConnId = sess.conn.id;
+  hideSnippetPanel();
   renderHistory();
   panel.classList.remove('hidden');
 }
@@ -1291,6 +1294,7 @@ function startSSHSession(conn, stage, restoreCwd) {
     snapshot: () => compositeTerminalCanvas(termDiv),
     refit: onResize,
     getSelection: () => term.getSelection(),
+    focus: () => { try { term.focus(); } catch (e) {} },
     paste: (text) => {
       try { term.paste(text); } catch (e) {
         if (ws && ws.readyState === WebSocket.OPEN) ws.send(text);
@@ -3843,4 +3847,330 @@ document.addEventListener('DOMContentLoaded', () => {
   let open = false;
   try { open = localStorage.getItem('rcm.hktOpen') === '1'; } catch (e) {}
   if (open) toggleHkt(true);
+});
+
+// =====================================================================
+// 命令片段（SSH 会话工具栏 ⚡）
+// 定义「名字 → 一段脚本/命令」，点名字即把内容粘贴到当前终端；
+// Shift+点击 = 粘贴并回车。数据在 localStorage，可批量导入导出。
+// =====================================================================
+
+const SNIP_KEY = 'rcm.snippets.v1';
+let snipStore = [];
+let snipEditingId = null;
+
+const SNIP_SEED = [
+  { name: '查监听端口', group: '排查', content: 'ss -tulnp 2>/dev/null || netstat -tulnp' },
+  { name: '查 80 端口占用', group: '排查', content: "ss -tulnp | grep ':80 '" },
+  { name: '清屏', group: '常用', content: 'clear' },
+];
+
+function loadSnippets() {
+  let raw = null;
+  try { raw = localStorage.getItem(SNIP_KEY); } catch (e) {}
+  if (raw === null) {
+    // 首次使用灌几条示例，方便理解这个面板怎么用
+    snipStore = SNIP_SEED.map((x, i) => ({ id: 'seed' + i, name: x.name, group: x.group, content: x.content }));
+    saveSnippets();
+    return;
+  }
+  try {
+    const arr = JSON.parse(raw);
+    snipStore = Array.isArray(arr) ? arr.filter((x) => x && x.name && typeof x.content === 'string') : [];
+  } catch (e) {
+    snipStore = [];
+  }
+}
+
+function saveSnippets() {
+  try {
+    localStorage.setItem(SNIP_KEY, JSON.stringify(snipStore));
+  } catch (e) {
+    snipToast(I18N.lang === 'en' ? 'Failed to save (localStorage full?)' : '保存失败（localStorage 可能已满）');
+  }
+}
+
+// 非阻塞提示：alert 会卡住页面（尤其批量导入后），这里用小浮层代替
+function snipToast(msg) {
+  let el = document.getElementById('snip-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'snip-toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function snipNewId() {
+  return 'sn' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function toggleSnippetPanel() {
+  const panel = document.getElementById('snippet-panel');
+  if (!panel.classList.contains('hidden')) { hideSnippetPanel(); return; }
+  const sess = activeSession();
+  if (!sess) return;
+  hideHistoryPanel();
+  loadSnippets();
+  document.getElementById('snip-search').value = '';
+  document.getElementById('snip-editor').classList.add('hidden');
+  document.getElementById('snip-import-box').classList.add('hidden');
+  refreshSnipGroups();
+  renderSnippets();
+  panel.classList.remove('hidden');
+  document.getElementById('snip-search').focus();
+}
+
+function hideSnippetPanel() {
+  const panel = document.getElementById('snippet-panel');
+  if (panel) panel.classList.add('hidden');
+}
+
+function refreshSnipGroups() {
+  const sel = document.getElementById('snip-group-filter');
+  const dl = document.getElementById('snip-groups');
+  const groups = Array.from(new Set(snipStore.map((x) => (x.group || '').trim()).filter(Boolean))).sort();
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">' + (I18N.lang === 'en' ? 'All groups' : '全部分组') + '</option>' +
+    groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+  sel.value = groups.includes(cur) ? cur : '';
+  dl.innerHTML = groups.map((g) => `<option value="${escapeHtml(g)}"></option>`).join('');
+}
+
+function snipFiltered() {
+  const q = (document.getElementById('snip-search').value || '').trim().toLowerCase();
+  const g = document.getElementById('snip-group-filter').value;
+  return snipStore.filter((x) => {
+    if (g && (x.group || '') !== g) return false;
+    if (!q) return true;
+    return (x.name + ' ' + (x.group || '') + ' ' + x.content).toLowerCase().includes(q);
+  });
+}
+
+function renderSnippets() {
+  const box = document.getElementById('snip-list');
+  const list = snipFiltered();
+  if (!list.length) {
+    box.innerHTML = `<div class="snip-empty">${
+      snipStore.length
+        ? (I18N.lang === 'en' ? 'No match' : '没有匹配的片段')
+        : (I18N.lang === 'en'
+            ? 'No snippets yet.<br>Click "+ New" to add one, or "Bulk import" to paste many at once.'
+            : '还没有片段。<br>点「+ 新建」加一条，或用「批量导入」一次贴一批。')
+    }</div>`;
+    return;
+  }
+  box.innerHTML = list.map((x) => {
+    const first = (x.content || '').split(/\r?\n/).find((l) => l.trim()) || '';
+    return `<div class="snip-item" data-id="${x.id}">
+      <div class="snip-main">
+        <div class="snip-name">${escapeHtml(x.name)}${x.group ? `<span class="chip">${escapeHtml(x.group)}</span>` : ''}</div>
+        <div class="snip-preview">${escapeHtml(first)}</div>
+      </div>
+      <div class="snip-ops">
+        <button data-act="paste" title="粘贴到终端（Shift+点击整行可粘贴并回车）">${I18N.lang === 'en' ? 'Paste' : '粘贴'}</button>
+        <button data-act="edit" title="编辑">✎</button>
+        <button data-act="del" class="danger" title="删除">✕</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.snip-item').forEach((el) => {
+    const id = el.dataset.id;
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      snipPaste(id, e.shiftKey);
+    });
+    el.querySelector('[data-act="paste"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      snipPaste(id, e.shiftKey);
+    });
+    el.querySelector('[data-act="edit"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      snipOpenEditor(id);
+    });
+    el.querySelector('[data-act="del"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sn = snipStore.find((y) => y.id === id);
+      if (!sn) return;
+      if (!confirm((I18N.lang === 'en' ? 'Delete snippet "' : '删除片段「') + sn.name + (I18N.lang === 'en' ? '"?' : '」？'))) return;
+      snipStore = snipStore.filter((y) => y.id !== id);
+      saveSnippets();
+      refreshSnipGroups();
+      renderSnippets();
+    });
+  });
+}
+
+// 把 ${host}/${user}/${name}/${port} 换成当前连接的实参
+function snipSubstitute(text, conn) {
+  if (!conn) return text;
+  return String(text).replace(/\$\{(host|user|name|port)\}/g, (m, k) => {
+    if (k === 'host') return conn.host || '';
+    if (k === 'user') return conn.username || '';
+    if (k === 'name') return conn.name || '';
+    if (k === 'port') return String(conn.port || '');
+    return m;
+  });
+}
+
+function snipPaste(id, execute) {
+  const sn = snipStore.find((x) => x.id === id);
+  if (!sn) return;
+  const sess = activeSession();
+  if (!sess || typeof sess.paste !== 'function') {
+    snipToast(I18N.lang === 'en' ? 'Open an SSH session first' : '先打开一个 SSH 会话');
+    return;
+  }
+  let text = snipSubstitute(sn.content, sess.conn);
+  if (execute) {
+    // Shift+点击：粘贴并回车；本来就有换行就不要重复加
+    if (!/\r?\n$/.test(text)) text += '\n';
+  }
+  sess.paste(text);
+  if (sess.focus) sess.focus();
+}
+
+function snipOpenEditor(id) {
+  snipEditingId = id || null;
+  const sn = id ? snipStore.find((x) => x.id === id) : null;
+  document.getElementById('snip-list').classList.add('hidden');
+  document.getElementById('snip-import-box').classList.add('hidden');
+  const ed = document.getElementById('snip-editor');
+  ed.classList.remove('hidden');
+  document.getElementById('snip-name').value = sn ? sn.name : '';
+  document.getElementById('snip-group').value = sn ? (sn.group || '') : '';
+  document.getElementById('snip-content').value = sn ? sn.content : '';
+  document.getElementById('snip-name').focus();
+}
+
+function snipCloseEditor() {
+  document.getElementById('snip-editor').classList.add('hidden');
+  document.getElementById('snip-list').classList.remove('hidden');
+  snipEditingId = null;
+  renderSnippets();
+}
+
+function snipSave() {
+  const name = document.getElementById('snip-name').value.trim();
+  const group = document.getElementById('snip-group').value.trim();
+  const content = document.getElementById('snip-content').value;
+  if (!name) { snipToast(I18N.lang === 'en' ? 'Name is required' : '请填写名称'); return; }
+  if (!content) { snipToast(I18N.lang === 'en' ? 'Content is required' : '请填写内容'); return; }
+  if (snipEditingId) {
+    const sn = snipStore.find((x) => x.id === snipEditingId);
+    if (sn) { sn.name = name; sn.group = group; sn.content = content; }
+  } else {
+    snipStore.push({ id: snipNewId(), name, group, content });
+  }
+  saveSnippets();
+  refreshSnipGroups();
+  snipCloseEditor();
+}
+
+// 批量导入：每段以 "## 名称 [分组]" 开头，到下一个 ## 之前都是内容
+function parseSnipBlocks(text) {
+  const out = [];
+  let cur = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const m = /^##\s+(.+?)\s*(?:\[([^\]]*)\])?\s*$/.exec(raw);
+    if (m) {
+      if (cur) out.push(cur);
+      cur = { name: m[1].trim(), group: (m[2] || '').trim(), lines: [] };
+      continue;
+    }
+    if (cur) cur.lines.push(raw);
+  }
+  if (cur) out.push(cur);
+  return out
+    .map((x) => ({ name: x.name, group: x.group, content: x.lines.join('\n').replace(/^\n+|\n+$/g, '') }))
+    .filter((x) => x.name && x.content);
+}
+
+function snipImportOpen() {
+  document.getElementById('snip-list').classList.add('hidden');
+  document.getElementById('snip-editor').classList.add('hidden');
+  document.getElementById('snip-import-box').classList.remove('hidden');
+  document.getElementById('snip-import-hint').textContent = '';
+  document.getElementById('snip-import-text').focus();
+}
+
+function snipImportDo() {
+  const text = document.getElementById('snip-import-text').value;
+  const items = parseSnipBlocks(text);
+  if (!items.length) {
+    document.getElementById('snip-import-hint').textContent =
+      I18N.lang === 'en' ? 'Nothing parsed — each block needs a "## name" header' : '没有解析到内容：每段都要有「## 名称」开头';
+    return;
+  }
+  // 同名同分组视为更新，避免反复导入产生重复
+  let added = 0, updated = 0;
+  items.forEach((it) => {
+    const hit = snipStore.find((x) => x.name === it.name && (x.group || '') === it.group);
+    if (hit) { hit.content = it.content; updated++; }
+    else { snipStore.push(Object.assign({ id: snipNewId() }, it)); added++; }
+  });
+  saveSnippets();
+  refreshSnipGroups();
+  document.getElementById('snip-import-box').classList.add('hidden');
+  document.getElementById('snip-list').classList.remove('hidden');
+  document.getElementById('snip-import-text').value = '';
+  renderSnippets();
+  document.getElementById('snip-import-hint').textContent = '';
+  snipToast(I18N.lang === 'en'
+    ? `Imported: ${added} new, ${updated} updated`
+    : `导入完成：新增 ${added} 条，更新 ${updated} 条`);
+}
+
+function snipExportText() {
+  return snipStore.map((x) => `## ${x.name}${x.group ? ' [' + x.group + ']' : ''}\n${x.content}`).join('\n\n');
+}
+
+async function snipExport() {
+  const text = snipExportText();
+  try {
+    await navigator.clipboard.writeText(text);
+    snipToast(I18N.lang === 'en'
+      ? `Copied ${snipStore.length} snippets to clipboard`
+      : `已把 ${snipStore.length} 条片段复制到剪贴板`);
+  } catch (e) {
+    // 非 HTTPS / 无权限时退化成「填进导入框」让用户自己复制
+    snipImportOpen();
+    document.getElementById('snip-import-text').value = text;
+    document.getElementById('snip-import-hint').textContent =
+      I18N.lang === 'en' ? 'Clipboard unavailable; copy from here' : '剪贴板不可用，请从这里手动复制';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('btn-snippets');
+  if (btn) btn.addEventListener('click', toggleSnippetPanel);
+  document.getElementById('snip-close').addEventListener('click', hideSnippetPanel);
+  document.getElementById('snip-new').addEventListener('click', () => snipOpenEditor(null));
+  document.getElementById('snip-import').addEventListener('click', snipImportOpen);
+  document.getElementById('snip-import-ok').addEventListener('click', snipImportDo);
+  document.getElementById('snip-import-cancel').addEventListener('click', () => {
+    document.getElementById('snip-import-box').classList.add('hidden');
+    document.getElementById('snip-list').classList.remove('hidden');
+  });
+  document.getElementById('snip-export').addEventListener('click', snipExport);
+  document.getElementById('snip-save').addEventListener('click', snipSave);
+  document.getElementById('snip-cancel').addEventListener('click', snipCloseEditor);
+  document.getElementById('snip-search').addEventListener('input', renderSnippets);
+  document.getElementById('snip-group-filter').addEventListener('change', renderSnippets);
+  document.getElementById('snip-content').addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = e.target;
+      const s = el.selectionStart;
+      el.value = el.value.slice(0, s) + '  ' + el.value.slice(el.selectionEnd);
+      el.selectionStart = el.selectionEnd = s + 2;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); snipSave(); }
+  });
+  document.getElementById('snip-name').addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); snipSave(); }
+  });
 });

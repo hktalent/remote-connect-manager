@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.title">远程连接管理器</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<link rel="stylesheet" href="/css/style.css?v=20261203b">
+<link rel="stylesheet" href="/css/style.css?v=20261203c">
 </head>
 <body>
 <div id="app">
@@ -35,7 +35,7 @@
       <input type="hidden" name="id">
       <div class="modal-body">
       <div class="form-row">
-        <label>名称</label>
+        <label data-i18n="snip.name">名称</label>
         <input type="text" name="name" required>
       </div>
       <div class="form-row">
@@ -485,6 +485,7 @@
     <div class="session-controls">
       <button id="btn-reconnect" title="重连 (Ctrl+R)" class="hidden">↻</button>
       <button id="btn-history" title="命令历史（最近 200 条，可定义）" class="hidden">🕘</button>
+      <button id="btn-snippets" title="命令片段：点名称粘贴到终端（Shift+点击直接执行）" data-i18n-title="snip.btn" class="hidden">⚡</button>
       <button id="btn-upload" title="上传文件到远程共享盘" class="hidden">⇪</button>
       <button id="btn-drive" title="共享盘文件下载" class="hidden">🖴</button>
       <button id="btn-sftp" title="文件管理（SFTP）" class="hidden">🗂</button>
@@ -496,6 +497,51 @@
       <button id="btn-minimize" title="最小化到卡片">↘</button>
       <button id="btn-close-session" title="关闭会话 (Ctrl+X)" class="danger">✕</button>
     </div>
+    <div id="snippet-panel" class="snippet-panel hidden">
+      <div class="snip-head">
+        <span class="snip-title" data-i18n="snip.title">命令片段</span>
+        <input id="snip-search" type="text" placeholder="搜索名称 / 分组 / 内容" data-i18n-placeholder="snip.search" spellcheck="false" autocomplete="off">
+        <select id="snip-group-filter" title="按分组筛选"><option value="">全部分组</option></select>
+        <button id="snip-new" class="snip-btn" data-i18n="snip.new">+ 新建</button>
+        <button id="snip-import" class="snip-btn" data-i18n="snip.import">批量导入</button>
+        <button id="snip-export" class="snip-btn" data-i18n="snip.export">导出</button>
+        <button id="snip-close" class="snip-btn" title="关闭">✕</button>
+      </div>
+      <div class="snip-body">
+        <div id="snip-list" class="snip-list"></div>
+        <div id="snip-editor" class="snip-editor hidden">
+          <div class="snip-row">
+            <label>名称</label>
+            <input id="snip-name" type="text" spellcheck="false" placeholder="例如：查监听端口">
+            <label data-i18n="snip.group">分组</label>
+            <input id="snip-group" type="text" list="snip-groups" spellcheck="false" placeholder="例如：排查">
+            <datalist id="snip-groups"></datalist>
+          </div>
+          <textarea id="snip-content" spellcheck="false" placeholder="粘贴到终端的内容，可多行。可用变量：${host} ${user} ${name} ${port}"></textarea>
+          <div class="snip-actions">
+            <button id="snip-save" class="btn-primary" data-i18n="snip.save">保存</button>
+            <button id="snip-cancel" class="snip-btn" data-i18n="snip.cancel">取消</button>
+            <span class="snip-hint" data-i18n="snip.hint">单击片段名 = 粘贴（不回车）；Shift+单击 = 粘贴并回车</span>
+          </div>
+        </div>
+        <div id="snip-import-box" class="snip-import-box hidden">
+          <div class="snip-import-head">
+            <span data-i18n="snip.import.head">每段以「## 名称 [分组]」开头，下面到下一个 ## 之前都是内容：</span>
+          </div>
+          <textarea id="snip-import-text" spellcheck="false" placeholder="## 查 80 端口 [排查]
+ss -tulnp | grep ':80'
+
+## 清屏
+clear"></textarea>
+          <div class="snip-actions">
+            <button id="snip-import-ok" class="btn-primary" data-i18n="snip.import.ok">导入</button>
+            <button id="snip-import-cancel" class="snip-btn">取消</button>
+            <span id="snip-import-hint" class="snip-hint"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="history-panel" class="history-panel hidden">
       <div class="history-head">
         <span class="history-title">命令历史</span>
@@ -559,6 +605,6 @@
 </script>
 <script src="/js/i18n.js?v=20261203b"></script>
 <script src="/js/footer.js?v=20261127b"></script>
-<script src="/js/app.js?v=20261203b"></script>
+<script src="/js/app.js?v=20261203c"></script>
 </body>
 </html>
