@@ -858,11 +858,14 @@ async function closeSession() {
   if (!sess) return;
 
   stopBackgroundUpdater(sess);
-  // 先截图并等上传完成，再断开连接，保证关闭后卡片背景图是最新画面
-  try {
-    const path = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
-    if (path) updateCardBackground(sess.conn.id, path);
-  } catch (e) {}
+  // 先截图并等上传完成，再断开连接，保证关闭后卡片背景图是最新画面。
+  // 但连接失败/超时的会话截出来只是错误提示，不能拿它覆盖原来的好图。
+  if (canSnapshot(sess)) {
+    try {
+      const path = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
+      if (path) updateCardBackground(sess.conn.id, path);
+    } catch (e) {}
+  }
 
   // 关闭前先让后端把当前目录落一次盘（即使 prompt 不可解析，也能记住跟踪到的 cd 目录）
   if (sess.conn.type === 'ssh') await fetchLastCwd(sess.conn.id);
@@ -1290,7 +1293,7 @@ function startSSHSession(conn, stage, restoreCwd) {
   const onResize = () => { fit(); resize(); };
 
   const sess = {
-    conn, stage, element: termDiv, zoom: 1, timer: null, closed: false, online: null,
+    conn, stage, element: termDiv, zoom: 1, timer: null, closed: false, online: null, failed: false,
     snapshot: () => compositeTerminalCanvas(termDiv),
     refit: onResize,
     getSelection: () => term.getSelection(),
@@ -1321,6 +1324,8 @@ function startSSHSession(conn, stage, restoreCwd) {
   // 建立（或重建）SSH 传输层：重连只需要换一条 WebSocket + 一条新的 SSH 会话
   const connect = (restoreCwd) => {
     sess.online = null;
+    sess.failed = false;
+    startBackgroundUpdater(sess);
     syncConnStatus();
     const q = restoreCwd ? `?cwd=${encodeURIComponent(restoreCwd)}` : '';
     const socket = new WebSocket(`${proto}://${location.host}/ws/ssh/${conn.id}${q}`);
@@ -1342,6 +1347,8 @@ function startSSHSession(conn, stage, restoreCwd) {
           const m = JSON.parse(ev.data);
           if (m && m.type === 'error') {
             sess.online = false;
+            sess.failed = true;
+            stopBackgroundUpdater(sess);
             syncConnStatus();
             term.write('\r\n\x1b[31m[连接失败] ' + String(m.data || '') + '\x1b[0m\r\n');
             return;
@@ -1364,10 +1371,17 @@ function startSSHSession(conn, stage, restoreCwd) {
     socket.onclose = () => {
       // 已被新连接取代的旧 socket：忽略它的关闭事件，别把状态写成断开
       if (sess.closed || ws !== socket) return;
+      // 先按「断开前最后一帧」更新卡片，再写断线提示：
+      // 从没连上过（firstData=false）就说明是连接失败，不截图也不改背景图
+      const wasOnline = sess.online === true;
+      if (wasOnline) refreshCardBackground(sess);
       sess.online = false;
+      if (!wasOnline && !firstData) {
+        sess.failed = true;
+        stopBackgroundUpdater(sess);
+      }
       syncConnStatus();
       term.write('\r\n\x1b[31m[连接已断开，点 ↻ 重连]\x1b[0m\r\n');
-      refreshCardBackground(sess);
     };
     socket.onerror = () => {
       if (sess.closed || ws !== socket) return;
@@ -1377,6 +1391,8 @@ function startSSHSession(conn, stage, restoreCwd) {
     setTimeout(() => {
       if (sess.closed || ws !== socket || firstData) return;
       sess.online = false;
+      sess.failed = true;
+      stopBackgroundUpdater(sess);
       syncConnStatus();
       term.write('\r\n\x1b[31m[连接超时：12 秒内没有收到远端输出，请检查主机/端口/账号][0m\r\n');
     }, 12000);
@@ -1442,7 +1458,7 @@ function startVNCSession(conn, stage) {
   } catch (e) {}
 
   const sess = {
-    conn, stage, element: div, zoom: 1, timer: null, closed: false,
+    conn, stage, element: div, zoom: 1, timer: null, closed: false, online: null, failed: false,
     snapshot: () => div.querySelector('canvas'),
     refit: () => { try { rfb.scaleViewport = true; } catch (e) {} },
     paste: (text) => { try { rfb.clipboardPasteFrom(text); } catch (e) {} },
@@ -1458,8 +1474,13 @@ function startVNCSession(conn, stage) {
     rfb.sendCredentials({ password: pwd });
   });
 
+  rfb.addEventListener('connect', () => { sess.online = true; });
   rfb.addEventListener('disconnect', () => {
-    if (!sess.closed) refreshCardBackground(sess);
+    if (sess.closed) return;
+    // 只有真连上过才保存最后一帧；连不上时截出来只是黑屏/错误页
+    if (sess.online === true) refreshCardBackground(sess);
+    else { sess.failed = true; stopBackgroundUpdater(sess); }
+    sess.online = false;
   });
 
   // 远端桌面里复制文本 → 本地系统剪贴板
@@ -1494,7 +1515,7 @@ function startGuacSession(conn, stage) {
   client.getDisplay().getElement().style.margin = 'auto';
 
   const sess = {
-    conn, stage, element: div, zoom: 1, timer: null, closed: false,
+    conn, stage, element: div, zoom: 1, timer: null, closed: false, online: null, failed: false,
     snapshot: () => div.querySelector('canvas'),
     refit: () => {},
     // 通过 clipboard 流把文本送入远端剪贴板，需在远端桌面内粘贴
@@ -1561,11 +1582,20 @@ function startGuacSession(conn, stage) {
   mouse.onmouseup = (state) => client.sendMouseState(state);
   mouse.onmousemove = (state) => client.sendMouseState(state);
 
+  // 远端第一帧画完（onsync）才算连上：握手成功但 guacd 报错/黑屏时不该截图。
+  // 内置的 guacamole-common 没有 onconnect，只有 onsync / onerror / onend。
+  client.onsync = () => { sess.online = true; };
   client.onerror = (status) => {
+    // RDP/Telnet 握手失败：画面是 Guacamole 的错误页，不能存成卡片背景
     console.error('Guacamole 错误', status);
+    sess.failed = true;
+    sess.online = false;
+    stopBackgroundUpdater(sess);
   };
   client.onend = () => {
-    if (!sess.closed) refreshCardBackground(sess);
+    if (sess.closed) return;
+    if (sess.online === true) refreshCardBackground(sess);
+    sess.online = false;
   };
 
   return sess;
@@ -1667,8 +1697,16 @@ async function uploadScreenshot(connId, dataUrl) {
   }
 }
 
+// 只有真正连上过的会话才允许截图：连接失败/超时/握手中断时，
+// 画面上只有「[连接失败] …」或错误页，存成卡片背景会覆盖掉之前那张好图。
+function canSnapshot(sess) {
+  if (!sess || sess.failed) return false;
+  return sess.online === true;
+}
+
 // 立即截图上传并把该连接卡片背景换成新图
 async function refreshCardBackground(sess) {
+  if (!canSnapshot(sess)) return;
   const path = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
   if (path) updateCardBackground(sess.conn.id, path);
 }
@@ -1714,7 +1752,7 @@ function startBackgroundUpdater(sess) {
   let pending = false;
   let lastUpload = 0;
   sess.timer = setInterval(() => {
-    if (sess.closed) return;
+    if (sess.closed || sess.failed || sess.online !== true) return;
     const canvas = sess.snapshot && sess.snapshot();
     if (!canvas) return;
     const hash = canvasHash(canvas);
