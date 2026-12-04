@@ -1,25 +1,8 @@
-# Hack-Tools 前端：从上游 LasCC/HackTools 拉源码构建（webpack），产物给下面的 Go embed 用
-# 想固定版本：docker build --build-arg HKT_REF=0.5.0 .
-FROM node:20-bookworm-slim AS hktdist
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates tar \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /src
-COPY scripts ./scripts
-COPY hktdist.version ./
-# 默认跟上游最新版本；离线想用仓库里已有的 web/hktdist 时加 --build-arg HKT_SKIP=1
-ARG HKT_REF=
-ARG HKT_SKIP=0
-COPY web/hktdist ./web/hktdist
-RUN if [ "$HKT_SKIP" = "1" ]; then \
-      echo "跳过 Hack-Tools 重新构建，使用仓库内已有的 web/hktdist"; \
-    else \
-      chmod +x scripts/hktdist.sh && ./scripts/hktdist.sh --force ${HKT_REF:+--ref=$HKT_REF}; \
-    fi
-
-# 构建阶段：使用 vendor 依赖，构建过程无需联网
+# 直接用仓库里已有的 Hack-Tools 产物 web/hktdist，镜像构建阶段不再拉上游重建。
+# 需要更新时先在本地跑一次 ./up.sh --hkt（或 ./scripts/hktdist.sh），再构建镜像；
+# 本机没有 node 时可以用容器跑一次：
+#   docker run --rm -v "$PWD":/src -w /src node:20-bookworm-slim \
+#     bash -c "chmod +x scripts/hktdist.sh && ./scripts/hktdist.sh --force"
 FROM golang:latest AS builder
 
 WORKDIR /app
@@ -29,11 +12,15 @@ COPY main.go ./
 COPY desktop.go ./
 COPY internal ./internal
 COPY web ./web
-COPY --from=hktdist /src/web/hktdist ./web/hktdist
 COPY payloads ./payloads
 COPY README.md ./
 COPY README.zh-CN.md ./
-RUN CGO_ENABLED=0 GOFLAGS=-mod=vendor go build -o remote-connect-manager .
+# 产物缺失时直接失败并给出修复命令，而不是打出一个抽屉是空白的镜像
+RUN if [ ! -f web/hktdist/index.html ]; then \
+      echo "web/hktdist 缺失：先执行 ./up.sh --hkt（需要 node/npm），或恢复 git 里的产物" >&2; \
+      exit 1; \
+    fi \
+    && CGO_ENABLED=0 GOFLAGS=-mod=vendor go build -o remote-connect-manager .
 
 # 运行阶段
 FROM debian:bookworm-slim
