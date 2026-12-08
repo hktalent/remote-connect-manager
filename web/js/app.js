@@ -783,6 +783,8 @@ async function openSession(conn) {
   zoomLevel = 1;
   sess.zoom = 1;
   showViewer(sess);
+  // 会话是先建后显示的：可见之后再量一次，避免按隐藏状态（0 尺寸/旧字体）算出的行列
+  if (sess.refit) sess.refit();
   markCardLive(conn.id, true);
   startBackgroundUpdater(sess);
 }
@@ -1282,20 +1284,69 @@ function startSSHSession(conn, stage, restoreCwd) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   let ws = null;
 
-  const fit = () => { try { fitAddon.fit(); } catch (e) {} };
-  const resize = () => {
+  // 隐藏（session-viewer.hidden / 离屏容器）时容器尺寸是 0，此时 fit 出来的行列是垃圾值，
+  // 会把 canvas 画成比容器宽（或窄）再被裁掉——必须等真正可见后再测量。
+  const measurable = () => !sess.closed && stage.clientWidth > 0 && stage.clientHeight > 0;
+  const fit = () => {
+    if (!measurable()) return;
+    try { fitAddon.fit(); } catch (e) {}
+  };
+  // 画布比容器宽 = 列数算多了（字宽测量偏小），右侧会被 #terminal{overflow:hidden} 裁掉
+  const overflowX = () => {
+    const scr = termDiv.querySelector('.xterm-screen');
+    if (!scr) return false;
+    return Math.round(scr.getBoundingClientRect().width) > termDiv.clientWidth + 2;
+  };
+
+  let lastDims = '';
+  // 测量一次并在行列变化时重排远端 PTY；返回 true 表示这次测量已经和容器吻合
+  const applyFit = () => {
+    if (!measurable()) return false;
+    fit();
     let dims = null;
     try { dims = fitAddon.proposeDimensions(); } catch (e) {}
-    if (dims && ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'resize', cols: dims.cols, rows: dims.rows }));
+    if (dims && dims.cols > 0 && dims.rows > 0) {
+      const key = dims.cols + 'x' + dims.rows;
+      if (key !== lastDims && ws && ws.readyState === WebSocket.OPEN) {
+        lastDims = key;
+        ws.send(JSON.stringify({ type: 'resize', cols: dims.cols, rows: dims.rows }));
+      }
+    }
+    return !overflowX();
+  };
+  const onResize = () => { applyFit(); };
+
+  // 页面刚打开就点连接时，字体可能还没就绪、布局也还在第一次回流，单次 fit 会按错误的
+  // 字符宽度算出列数（字宽偏小 → 列更多 → canvas 比容器宽被裁）。这里按固定节奏补测，
+  // 并且只要还检测到「画布比容器宽」就继续下一轮，直到吻合或用完重试次数。
+  const settleTimers = [];
+  const settle = () => {
+    const steps = [0, 50, 120, 200, 320, 480, 700, 1000];
+    let tries = 0;
+    const schedule = (ms) => new Promise((resolve) => {
+      const t = setTimeout(() => { if (sess.closed) return; resolve(); }, ms);
+      settleTimers.push(t);
+    });
+    (async () => {
+      for (const ms of steps) {
+        await schedule(ms);
+        if (sess.closed) return;
+        tries += 1;
+        if (applyFit()) return; // 已经吻合，不用再补测
+        if (tries >= steps.length) return;
+      }
+    })().catch(() => {});
+    // 字体就绪后字符宽度可能变化，再量一次纠正 cols
+    const fonts = document.fonts;
+    if (fonts && fonts.ready && fonts.ready.then) {
+      fonts.ready.then(() => { if (!sess.closed) applyFit(); }).catch(() => {});
     }
   };
-  const onResize = () => { fit(); resize(); };
 
   const sess = {
     conn, stage, element: termDiv, zoom: 1, timer: null, closed: false, online: null, failed: false,
     snapshot: () => compositeTerminalCanvas(termDiv),
-    refit: onResize,
+    refit: settle,
     getSelection: () => term.getSelection(),
     focus: () => { try { term.focus(); } catch (e) {} },
     paste: (text) => {
@@ -1305,6 +1356,7 @@ function startSSHSession(conn, stage, restoreCwd) {
     },
     close: () => {
       sess.closed = true;
+      settleTimers.forEach((t) => clearTimeout(t));
       window.removeEventListener('resize', onResize);
       try { ro && ro.disconnect(); } catch (e) {}
       try { if (ws) ws.close(); } catch (e) {}
@@ -1316,7 +1368,7 @@ function startSSHSession(conn, stage, restoreCwd) {
   if (window.ResizeObserver) {
     ro = new ResizeObserver(() => {
       if (sess.closed) return;
-      requestAnimationFrame(() => { fit(); resize(); });
+      requestAnimationFrame(() => { applyFit(); });
     });
     ro.observe(stage);
   }
@@ -1337,8 +1389,7 @@ function startSSHSession(conn, stage, restoreCwd) {
     let firstData = false;
     socket.onopen = () => {
       if (ws !== socket) return;
-      fit();
-      resize();
+      settle();
     };
     socket.onmessage = (ev) => {
       if (ws !== socket) return;
