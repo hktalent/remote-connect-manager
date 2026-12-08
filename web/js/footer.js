@@ -5,7 +5,7 @@
  * 模板　：/Users/51pwn/MyWork/site-links/footer.template.js
  * 重新生成：python3 /Users/51pwn/MyWork/site-links/sync.py
  *
- * 生成时间：2026-12-03 18:22:18　版本：20261127b　站点：remote-connect-manager
+ * 生成时间：2026-12-07 22:47:22　版本：20261127b　站点：remote-connect-manager
  */
 (function () {
   var CFG = {
@@ -63,6 +63,11 @@
       {
         "label": "网络监控",
         "href": "http://127.0.0.1:8899",
+        "external": true
+      },
+      {
+        "label": "噪声采集",
+        "href": "http://zs.51pwn.com",
         "external": true
       }
     ],
