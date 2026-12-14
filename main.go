@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"flag"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +31,11 @@ var webFS embed.FS
 
 //go:embed README.md README.zh-CN.md
 var readmeFS embed.FS
+
+// img/ 里的截图随二进制一起打包，「关于」弹窗里的相对路径图片不依赖外网
+//
+//go:embed img/*
+var imgFS embed.FS
 
 // version 由发布工作流通过 -ldflags "-X main.version=..." 注入
 var version = "dev"
@@ -156,6 +162,11 @@ func main() {
 
 	// Screenshot files
 	r.Static("/screenshots", filepath.Join(dataDir, "screenshots"))
+
+	// README 插图（随二进制内嵌，离线也能显示）
+	if sub, err := fs.Sub(imgFS, "img"); err == nil {
+		r.StaticFS("/img", http.FS(sub))
+	}
 
 	// Frontend
 	r.NoRoute(func(c *gin.Context) {

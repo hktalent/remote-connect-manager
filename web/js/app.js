@@ -2163,9 +2163,10 @@ function escapeHTML(s) {
 function renderInline(text) {
   let s = escapeHTML(text);
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => {
+    // 相对路径的插图由后端内嵌在 /img/ 下，离线也能显示；外链原样保留
     const url = /^https?:\/\//.test(src)
       ? src
-      : `https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/${src.replace(/^\.\//, '')}`;
+      : '/' + src.replace(/^\.?\//, '');
     return `<img alt="${alt}" src="${url}">`;
   });
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, href) => {
