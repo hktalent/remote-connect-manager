@@ -54,6 +54,9 @@
       'snip.import.head': '每段以「## 名称 [分组]」开头，下面到下一个 ## 之前都是内容：',
       'snip.hint': '单击片段名 = 粘贴（不回车）；Shift+单击 = 粘贴并回车',
       'snip.btn': '命令片段：点名称粘贴到终端（Shift+点击直接执行）',
+      'ng.btn': '网络拓扑：分析这台服务器当前的连接与开放服务',
+      'ng.title': '网络拓扑',
+      'ng.hint': '拖动节点 = 手动调整 · 拖背景 = 平移 · 滚轮 = 缩放 · 双击节点 = 聚焦',
     },
     en: {
       'app.title': 'Remote Connect Manager',
@@ -100,6 +103,9 @@
       'snip.import.head': 'Each block starts with "## name [group]"; everything until the next ## is its content:',
       'snip.hint': 'Click a snippet = paste (no Enter); Shift+Click = paste and run',
       'snip.btn': 'Snippets: click a name to paste into the terminal (Shift+Click to run)',
+      'ng.btn': 'Network map: analyze this server\'s live connections and open services',
+      'ng.title': 'Network Map',
+      'ng.hint': 'Drag a node to move it · drag the background to pan · wheel to zoom · double-click to focus',
     },
   };
 

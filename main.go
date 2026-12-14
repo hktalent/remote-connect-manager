@@ -14,6 +14,7 @@ import (
 	"remote-connect-manager/internal/config"
 	"remote-connect-manager/internal/keys"
 	"remote-connect-manager/internal/netcat"
+	"remote-connect-manager/internal/netgraph"
 	"remote-connect-manager/internal/rdp"
 	"remote-connect-manager/internal/rdpdrive"
 	"remote-connect-manager/internal/screenshot"
@@ -128,6 +129,8 @@ func main() {
 		api.POST("/sftp/:id/remove", sftpx.Remove)
 		// SSH 会话当前目录（供 SFTP 面板打开时对齐）
 		api.GET("/ssh/:id/cwd", ssh.Cwd)
+		// 网络拓扑：连上服务器后采集实时连接，前端画成可拖动的拓扑图
+		api.GET("/ssh/:id/netgraph", netgraph.Handle)
 
 		// SSH 本地端口转发
 		api.GET("/tunnels", tunnel.List)

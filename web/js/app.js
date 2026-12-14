@@ -60,6 +60,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const s = activeSession();
     if (s) openTunnelModal(s.conn);
   });
+  // 网络拓扑：采集这台 SSH 服务器当前的连接，画成可拖动的 SVG 拓扑图
+  document.getElementById('btn-netgraph').addEventListener('click', () => {
+    const s = activeSession();
+    if (!s || !s.conn || s.conn.type !== 'ssh') return;
+    if (window.RCMNetgraph && window.RCMNetgraph.isOpen()) {
+      window.RCMNetgraph.close();
+      return;
+    }
+    if (window.RCMNetgraph) window.RCMNetgraph.open(s.conn.id, s.conn.name);
+  });
   document.getElementById('btn-history').addEventListener('click', toggleHistoryPanel);
   document.getElementById('history-close').addEventListener('click', hideHistoryPanel);
   document.getElementById('history-list').addEventListener('click', onHistoryListClick);
@@ -725,6 +735,9 @@ function showViewer(sess) {
   document.getElementById('btn-history').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-snippets').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-vnc-fill').classList.toggle('hidden', type !== 'vnc');
+  document.getElementById('btn-netgraph').classList.toggle('hidden', type !== 'ssh');
+  // 网络拓扑面板只属于 SSH 会话，切走/最小化时收回
+  if (type !== 'ssh' && window.RCMNetgraph && window.RCMNetgraph.isOpen()) window.RCMNetgraph.close();
   syncVncFillButton();
   hideHistoryPanel();
   hideSnippetPanel();
@@ -823,6 +836,7 @@ function stageCardDelta(sess) {
 function minimizeSession() {
   const sess = activeSession();
   if (!sess) return;
+  if (window.RCMNetgraph && window.RCMNetgraph.isOpen()) window.RCMNetgraph.close();
 
   const delta = stageCardDelta(sess);
   const header = document.querySelector('.session-header');
@@ -872,6 +886,7 @@ function restoreSession(sess) {
 
 async function closeSession() {
   const sess = activeSession();
+  if (window.RCMNetgraph && window.RCMNetgraph.isOpen()) window.RCMNetgraph.close();
   document.getElementById('session-viewer').classList.add('hidden');
   if (!sess) return;
 

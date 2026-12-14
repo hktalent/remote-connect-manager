@@ -1,0 +1,909 @@
+/*
+ * 网络拓扑：把一个 SSH 连接的实时连接情况画成 SVG 拓扑图。
+ *
+ *   - 节点 = IP（本机 / 内网 / 外网三种底色）
+ *   - 连线 = 一次或多次通信，线上标「服务名:端口」，多条合并标注 ×N
+ *   - 每个服务家族有自己的图标与配色（web / db / cache / remote / mail …）
+ *   - 力导向布局（斥力 + 弹簧 + 向心），节点可拖动，背景可平移，滚轮缩放
+ *
+ * 数据来自 GET /api/ssh/:id/netgraph，后端已经把远端 ss/netstat 的输出
+ * 归并成 nodes/edges，这里只负责布局与绘制，不再解析文本。
+ */
+(function () {
+  'use strict';
+
+  // 服务家族 → 颜色 + 图标 id（图标是 <defs> 里的 <symbol>）
+  // 端口没有已知服务名时后端会回 port-N，展示成 tcp/N 更直观
+  function svcLabel(service, port, proto) {
+    if (service && !/^port-\d+$/.test(service)) return `${service}:${port}`;
+    return `${(proto || 'tcp').toLowerCase()}/${port}`;
+  }
+
+  const FAMILY = {
+    web:   { color: '#4f8cff', name: '网页',   icon: 'web' },
+    db:    { color: '#ff9f43', name: '数据库', icon: 'db' },
+    cache: { color: '#ff7ac6', name: '缓存',   icon: 'cache' },
+    remote:{ color: '#3ecf7f', name: '远程',   icon: 'remote' },
+    mail:  { color: '#b18cff', name: '邮件',   icon: 'mail' },
+    net:   { color: '#43d9d9', name: '基础网络', icon: 'net' },
+    file:  { color: '#9fadc2', name: '文件',   icon: 'file' },
+    dir:   { color: '#d9c04f', name: '目录',   icon: 'dir' },
+    mq:    { color: '#ff6b6b', name: '消息队列', icon: 'mq' },
+    cloud: { color: '#6fd0ff', name: '容器编排', icon: 'cloud' },
+    proxy: { color: '#8f9bb3', name: '代理',   icon: 'proxy' },
+    api:   { color: '#ffd166', name: '接口',   icon: 'api' },
+    other: { color: '#7c8aa3', name: '其他',   icon: 'other' },
+  };
+
+  const KIND_COLOR = { local: '#3ecf7f', lan: '#5b8def', wan: '#ffab4a' };
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  let panel = null;      // 面板根节点
+  let svg = null;
+  let layers = null;     // { pan, edges, nodes }
+  let state = null;      // 当前图数据 + 布局状态
+  let activeFamily = null;
+  let abortCtl = null;
+
+  // ===== 小工具 =====
+  function el(tag, attrs, parent) {
+    const n = document.createElementNS(SVG_NS, tag);
+    if (attrs) for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  function div(cls, parent) {
+    const n = document.createElement('div');
+    if (cls) n.className = cls;
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  function textWidth(s, size) {
+    // 中文按 1em，ASCII 按 0.62em 估宽，够表格/标签排版用
+    let w = 0;
+    for (const ch of String(s)) w += /[\u4e00-\u9fa5（）]/.test(ch) ? size : size * 0.62;
+    return w;
+  }
+
+  // ===== 工具栏图标 =====
+  function defsInto(s) {
+    const defs = el('defs', {}, s);
+
+    // 箭头：每个家族一个颜色
+    for (const key in FAMILY) {
+      const c = FAMILY[key].color;
+      const m = el('marker', {
+        id: 'ng-arrow-' + key, viewBox: '0 0 10 10',
+        refX: 9, refY: 5, markerWidth: 7, markerHeight: 7,
+        markerUnits: 'userSpaceOnUse', orient: 'auto',
+      }, defs);
+      el('path', { d: 'M0,1 L9,5 L0,9 z', fill: c, opacity: .9 }, m);
+    }
+
+    // 服务图标（16×16 线性图标）
+    const icons = {
+      web: 'M8 1.6a6.4 6.4 0 1 0 0 12.8A6.4 6.4 0 0 0 8 1.6zM1.8 8h12.4M8 1.6c1.9 1.7 3 4 3 6.4s-1.1 4.7-3 6.4C6.1 12.7 5 10.4 5 8s1.1-4.7 3-6.4z',
+      db: 'M8 2c2.8 0 5 .7 5 1.6S10.8 5.2 8 5.2 3 4.5 3 3.6 5.2 2 8 2zM3 3.6v8.8C3 13.3 5.2 14 8 14s5-.7 5-1.6V3.6M3 8c0 .9 2.2 1.6 5 1.6S13 8.9 13 8',
+      cache: 'M8 2 3 5l5 3 5-3-5-3zM3 8l5 3 5-3M3 11l5 3 5-3',
+      remote: 'M2 3.5h12v7H2zM5.5 13h5M8 10.5V13M4.5 6l1.4 1.4L4.5 8.8M7.5 9h2.6',
+      mail: 'M2 4h12v8H2zM2 4l6 4.6L14 4',
+      net: 'M8 2.2v3M8 10.8v3M2.2 8h3M10.8 8h3M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6',
+      file: 'M2.5 3.2h4l1.3 1.6h5.7v7.4h-11z',
+      dir: 'M2.5 2.8h11v3.4h-11zM2.5 6.2h11v7h-11zM4.4 3.9h1.6M4.4 8.4h5.2M4.4 10.6h3.4',
+      mq: 'M2.4 4.4h7.2v7.2H2.4zM6.2 2.6h7.4v7.2M5.2 8l3.6 0M7.4 6.6 9 8l-1.6 1.4',
+      cloud: 'M4.6 12.2h7.1a2.6 2.6 0 0 0 .2-5.2 3.6 3.6 0 0 0-6.9-.9 2.4 2.4 0 0 0-.4 6.1z',
+      proxy: 'M2.6 5.4h7.6M8.2 3.6 10.2 5.4 8.2 7.2M13.4 10.6H5.8M7.8 8.8 5.8 10.6l2 1.8',
+      api: 'M6 2.6C4 3 3.4 4.6 3.4 8s.6 5 2.6 5.4M10 2.6c2 .4 2.6 2 2.6 5.4s-.6 5-2.6 5.4',
+      other: 'M8 6.6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8',
+    };
+    for (const k in icons) {
+      const sym = el('symbol', { id: 'ng-ico-' + k, viewBox: '0 0 16 16' }, defs);
+      el('path', {
+        d: icons[k], fill: 'none', stroke: 'currentColor',
+        'stroke-width': 1.25, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      }, sym);
+    }
+  }
+
+  // ===== 面板 =====
+  function buildPanel() {
+    const host = document.getElementById('session-viewer');
+    if (!host) return null;
+
+    panel = document.createElement('div');
+    panel.id = 'netgraph-panel';
+    panel.className = 'netgraph-panel hidden';
+
+    const head = div('ng-head', panel);
+    const title = document.createElement('span');
+    title.className = 'ng-title';
+    title.dataset.i18n = 'ng.title';
+    title.textContent = '网络拓扑';
+    head.appendChild(title);
+
+    const sub = document.createElement('span');
+    sub.className = 'ng-sub';
+    sub.id = 'ng-sub';
+    head.appendChild(sub);
+
+    const stats = document.createElement('span');
+    stats.className = 'ng-stats';
+    stats.id = 'ng-stats';
+    head.appendChild(stats);
+
+    const mkBtn = (id, label, titleText) => {
+      const b = document.createElement('button');
+      b.id = id;
+      b.className = 'ng-btn';
+      b.textContent = label;
+      if (titleText) {
+        b.title = titleText;
+        b.dataset.i18nTitle = titleText;
+      }
+      head.appendChild(b);
+      return b;
+    };
+    const bRelayout = mkBtn('ng-relayout', '⟲', '重新布局');
+    const bFit = mkBtn('ng-fit', '⤢', '适应窗口');
+    const bRefresh = mkBtn('ng-refresh', '↻', '重新采集');
+    const bClose = mkBtn('ng-close', '✕', '关闭');
+
+    // 图例条：放在标题栏下方独立一行，避免压住画布里的节点
+    const legend = div('ng-legend', panel);
+    legend.id = 'ng-legend';
+
+    const body = div('ng-body', panel);
+    const loading = div('ng-loading', body);
+    loading.id = 'ng-loading';
+    loading.textContent = '正在采集远端连接…';
+
+    svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('id', 'ng-svg');
+    svg.classList.add('hidden');
+    body.appendChild(svg);
+    defsInto(svg);
+    layers = {
+      pan: el('g', { id: 'ng-pan' }, svg),
+    };
+    layers.edges = el('g', { id: 'ng-edges' }, layers.pan);
+    layers.nodes = el('g', { id: 'ng-nodes' }, layers.pan);
+    // 标签单独一层，画在节点之上：既不会被节点盖住，也不会挡住节点点击
+    layers.labels = el('g', { id: 'ng-labels' }, layers.pan);
+
+    const hint = div('ng-hint', body);
+    hint.textContent = '拖动节点 = 手动调整 · 拖背景 = 平移 · 滚轮 = 缩放 · 双击节点 = 聚焦';
+    hint.dataset.i18n = 'ng.hint';
+
+    const tip = div('ng-tip hidden', body);
+    tip.id = 'ng-tip';
+
+    host.appendChild(panel);
+
+    bRelayout.addEventListener('click', () => { if (state) { relayout(); draw(); } });
+    bFit.addEventListener('click', fitView);
+    bRefresh.addEventListener('click', () => refresh());
+    bClose.addEventListener('click', close);
+
+    bindViewport();
+    bindPanelDrag(head);
+    window.addEventListener('resize', () => {
+      if (!isOpen() || !state || !state.nodes.length) return;
+      fitView();
+    });
+    return panel;
+  }
+
+  // 面板可拖动（拖标题栏），位置限制在视口内
+  function bindPanelDrag(handle) {
+    let dragging = false;
+    let start = null;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      dragging = true;
+      const r = panel.getBoundingClientRect();
+      start = { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const left = Math.min(window.innerWidth - 120, Math.max(0, e.clientX - start.x));
+      const top = Math.min(window.innerHeight - 60, Math.max(44, e.clientY - start.y));
+      panel.style.left = left + 'px';
+      panel.style.top = top + 'px';
+      panel.style.right = 'auto';
+    });
+    const up = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
+    };
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  }
+
+  // ===== 视图交互（平移 / 缩放） =====
+  const view = { x: 0, y: 0, k: 1 };
+  function applyTransform() {
+    if (layers) layers.pan.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
+  }
+
+  function bindViewport() {
+    if (!svg) return;
+    let panning = false;
+    let start = null;
+
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const r = svg.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      const factor = Math.exp(-e.deltaY * 0.0016);
+      const k = Math.min(3.2, Math.max(0.35, view.k * factor));
+      // 以鼠标位置为锚点缩放
+      view.x = mx - (mx - view.x) * (k / view.k);
+      view.y = my - (my - view.y) * (k / view.k);
+      view.k = k;
+      applyTransform();
+    }, { passive: false });
+
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.ng-node')) return;
+      panning = true;
+      start = { x: e.clientX - view.x, y: e.clientY - view.y };
+      svg.setPointerCapture(e.pointerId);
+      svg.classList.add('ng-panning');
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!panning) return;
+      view.x = e.clientX - start.x;
+      view.y = e.clientY - start.y;
+      applyTransform();
+    });
+    const endPan = (e) => {
+      if (!panning) return;
+      panning = false;
+      svg.classList.remove('ng-panning');
+      try { svg.releasePointerCapture(e.pointerId); } catch (err) {}
+    };
+    svg.addEventListener('pointerup', endPan);
+    svg.addEventListener('pointercancel', endPan);
+  }
+
+  // ===== 布局：力导向（Fruchterman-Reingold + 温度冷却） =====
+  function relayout() {
+    if (!state) return;
+    const cx = state.width / 2, cy = state.height / 2;
+    const n = Math.max(1, state.nodes.length);
+    const k = 0.6 * Math.sqrt(Math.max(60000, state.width * state.height * 0.42) / n);
+    const R = Math.min(state.width, state.height) * 0.3;
+    // 本机节点竖着摞在中间（多网卡是同机），对端按角度撒在圆周上：起点接近终态，迭代更少
+    const locals = state.nodes.filter((x) => x.kind === 'local');
+    const peers = state.nodes.filter((x) => x.kind !== 'local');
+    locals.forEach((x, i) => {
+      x.x = cx;
+      x.y = cy + (i - (locals.length - 1) / 2) * Math.min(96, x.h + 34);
+      x.fixed = false;
+    });
+    peers.forEach((x, i) => {
+      // 角度加一点固定偏移，避免小图（1~2 个对端）时所有节点排成一条直线
+      const a = (i / Math.max(1, peers.length)) * Math.PI * 2 - Math.PI / 2 + 0.62;
+      const rr = R * (0.8 + 0.4 * ((i % 3) / 3));
+      x.x = cx + Math.cos(a) * rr * 1.15;
+      x.y = cy + Math.sin(a) * rr;
+      x.fixed = false;
+    });
+    simulate(560);
+    separateEdges(180);
+    resolveOverlaps(220);
+    separateEdges(120);
+    resolveOverlaps(120);
+    placeLabels();
+  }
+
+  function simulate(iters) {
+    const nodes = state.nodes, edges = state.edges, ties = state.ties || [];
+    const cx = state.width / 2, cy = state.height / 2;
+    const n = Math.max(1, nodes.length);
+    const k = 0.6 * Math.sqrt(Math.max(60000, state.width * state.height * 0.42) / n);
+    let temp = k * 0.55;
+
+    for (let it = 0; it < iters; it++) {
+      for (const nd of nodes) { nd.dx = 0; nd.dy = 0; }
+
+      // 斥力：k²/d（与距离成反比，远距离也能推开）
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          let dx = a.x - b.x, dy = a.y - b.y;
+          let d = Math.hypot(dx, dy);
+          if (d < 1) { dx = (Math.random() - .5) * 2; dy = (Math.random() - .5) * 2; d = 1; }
+          const f = (k * k) / d;
+          a.dx += dx / d * f; a.dy += dy / d * f;
+          b.dx -= dx / d * f; b.dy -= dy / d * f;
+        }
+      }
+
+      // 引力：d²/k（经典 FR）
+      for (const e of edges) {
+        const a = e.a, b = e.b;
+        if (!a || !b || a === b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.max(1, Math.hypot(dx, dy));
+        const f = (d * d) / k;
+        a.dx += dx / d * f; a.dy += dy / d * f;
+        b.dx -= dx / d * f; b.dy -= dy / d * f;
+      }
+
+      // 同机虚连：短弹簧，把同一台机器的多个 IP 收拢成一簇
+      for (const t of ties) {
+        const dx = t.b.x - t.a.x, dy = t.b.y - t.a.y;
+        const d = Math.max(1, Math.hypot(dx, dy));
+        if (d <= 92) continue;
+        const f = (d - 92) * 1.15;
+        t.a.dx += dx / d * f; t.a.dy += dy / d * f;
+        t.b.dx -= dx / d * f; t.b.dy -= dy / d * f;
+      }
+
+      // 向心 + 位移（受温度限制）
+      for (const nd of nodes) {
+        if (nd.fixed) { nd.dx = nd.dy = 0; continue; }
+        nd.dx += (cx - nd.x) * 0.16;
+        nd.dy += (cy - nd.y) * 0.16;
+        const len = Math.hypot(nd.dx, nd.dy);
+        if (len > 0) {
+          const step = Math.min(len, temp);
+          nd.x += nd.dx / len * step;
+          nd.y += nd.dy / len * step;
+        }
+        nd.x = Math.max(70, Math.min(state.width - 70, nd.x));
+        nd.y = Math.max(50, Math.min(state.height - 46, nd.y));
+      }
+      temp *= 0.955;
+      if (temp < 0.6) temp = 0.6;
+    }
+  }
+
+  // 有连线的两个节点之间保持足够距离，否则「服务:端口」标签没地方放
+  function separateEdges(iters) {
+    const minLen = (a, b) => Math.max(170, (a.w + b.w) / 2 + 120);
+    for (let it = 0; it < iters; it++) {
+      let moved = false;
+      for (const e of state.edges) {
+        const a = e.a, b = e.b;
+        if (!a || !b || a === b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        const need = minLen(a, b);
+        if (d >= need) continue;
+        moved = true;
+        let ux, uy;
+        if (d < 1) { const ang = Math.random() * Math.PI * 2; ux = Math.cos(ang); uy = Math.sin(ang); d = 1; }
+        else { ux = dx / d; uy = dy / d; }
+        const push = (need - d) / 2;
+        if (!a.fixed) { a.x -= ux * push; a.y -= uy * push; }
+        if (!b.fixed) { b.x += ux * push; b.y += uy * push; }
+      }
+      if (!moved) break;
+    }
+  }
+
+  // 矩形互斥：保证节点框之间留白，不叠在一起
+  function resolveOverlaps(iters) {
+    const nodes = state.nodes;
+    const pad = 26;
+    for (let it = 0; it < iters; it++) {
+      let moved = false;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const ox = (a.w + b.w) / 2 + pad - Math.abs(dx);
+          const oy = (a.h + b.h) / 2 + pad - Math.abs(dy);
+          if (ox > 0 && oy > 0) {
+            moved = true;
+            if (ox < oy) {
+              const s = (dx >= 0 ? 1 : -1) * ox / 2;
+              if (!a.fixed) a.x -= s;
+              if (!b.fixed) b.x += s;
+            } else {
+              const s = (dy >= 0 ? 1 : -1) * oy / 2;
+              if (!a.fixed) a.y -= s;
+              if (!b.fixed) b.y += s;
+            }
+          }
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
+  // 连线标签：先偏离连线，再与节点框、其它标签互斥，避免压住节点或互相叠字
+  function placeLabels() {
+    const labels = [];
+    for (const e of state.edges) {
+      const g = curveOf(e);
+      // 沿连线错开取样点，避免从同一节点发出的多条线标签挤成一列
+      const t = 0.5 + (((state.edges.indexOf(e)) % 3) - 1) * 0.12;
+      const mt = 1 - t;
+      let x = mt * mt * g.x1 + 2 * mt * t * g.cx + t * t * g.x2;
+      let y = mt * mt * g.y1 + 2 * mt * t * g.cy + t * t * g.y2;
+      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const side = (e.bend || 0) >= 0 ? 1 : -1;
+      x += (-dy / d) * 14 * side;
+      y += (dx / d) * 14 * side;
+      e.lx = x;
+      e.ly = y;
+      e.lw = textWidth(e.label, 10.5) + (e.count > 1 ? 40 : 24);
+      e.lh = 18;
+      labels.push(e);
+    }
+    for (let it = 0; it < 90; it++) {
+      let moved = false;
+      for (const lb of labels) {
+        for (const n of state.nodes) {
+          const dx = lb.lx - n.x, dy = lb.ly - n.y;
+          const ox = (lb.lw + n.w) / 2 + 10 - Math.abs(dx);
+          const oy = (lb.lh + n.h) / 2 + 10 - Math.abs(dy);
+          if (ox > 0 && oy > 0) {
+            moved = true;
+            if (ox < oy) lb.lx += (dx >= 0 ? ox : -ox);
+            else lb.ly += (dy >= 0 ? oy : -oy);
+          }
+        }
+      }
+      for (let i = 0; i < labels.length; i++) {
+        const a = labels[i];
+        for (let j = i + 1; j < labels.length; j++) {
+          const b = labels[j];
+          const dx = b.lx - a.lx, dy = b.ly - a.ly;
+          const ox = (a.lw + b.lw) / 2 + 6 - Math.abs(dx);
+          const oy = (a.lh + b.lh) / 2 + 4 - Math.abs(dy);
+          if (ox > 0 && oy > 0) {
+            moved = true;
+            const s = (oy / 2) * (dy >= 0 ? 1 : -1);
+            a.ly -= s; b.ly += s;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
+  // 连线几何：二次贝塞尔，同一对节点间多条线用不同曲率分开
+  function curveOf(e) {
+    const a = e.a, b = e.b;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const bend = (e.bend || 0) * Math.min(80, dist * 0.22);
+    const nx = -dy / dist, ny = dx / dist;
+    return {
+      x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+      cx: (a.x + b.x) / 2 + nx * bend,
+      cy: (a.y + b.y) / 2 + ny * bend,
+    };
+  }
+
+  // ===== 绘制 =====
+  function draw() {
+    if (!state) return;
+    layers.edges.textContent = '';
+    layers.nodes.textContent = '';
+    if (layers.labels) layers.labels.textContent = '';
+
+    // 同机虚连（仅视觉，无箭头、不参与图例/统计）
+    for (const t of state.ties || []) {
+      el('path', {
+        d: `M${t.a.x},${t.a.y} L${t.b.x},${t.b.y}`,
+        stroke: '#3ecf7f', 'stroke-opacity': .17, 'stroke-width': 1.1,
+        'stroke-dasharray': '3 6', fill: 'none', class: 'ng-tie',
+      }, layers.edges);
+    }
+
+    for (const e of state.edges) {
+      const fam = FAMILY[e.family] || FAMILY.other;
+      const g = curveOf(e);
+      const grp = el('g', { class: 'ng-edge', 'data-fam': e.family }, layers.edges);
+
+      const path = el('path', {
+        d: `M${g.x1},${g.y1} Q${g.cx},${g.cy} ${g.x2},${g.y2}`,
+        fill: 'none', stroke: fam.color, 'stroke-width': Math.min(3.2, 1.3 + Math.log2(1 + e.count) * 0.7),
+        'stroke-opacity': .55, 'marker-end': `url(#ng-arrow-${FAMILY[e.family] ? e.family : 'other'})`,
+      }, grp);
+      // 细线加一条透明宽线，方便鼠标悬停
+      el('path', {
+        d: path.getAttribute('d'), fill: 'none', stroke: 'transparent', 'stroke-width': 14,
+        class: 'ng-hit',
+      }, grp);
+
+      const lg = el('g', {
+        class: 'ng-elabel',
+        transform: `translate(${e.lx} ${e.ly})`,
+      }, layers.labels || grp);
+      el('rect', {
+        x: -e.lw / 2, y: -e.lh / 2, width: e.lw, height: e.lh, rx: 9,
+        fill: '#0d1119', stroke: fam.color, 'stroke-opacity': .45,
+      }, lg);
+      const use = el('use', {
+        href: '#ng-ico-' + fam.icon, x: -e.lw / 2 + 5, y: -5, width: 10, height: 10,
+      }, lg);
+      use.setAttribute('style', `color:${fam.color}`);
+      const t = el('text', {
+        x: -e.lw / 2 + 18, y: 3.6, 'font-size': 10.5, fill: '#cfd9ea', class: 'ng-elabel-text',
+      }, lg);
+      t.textContent = e.label;
+      if (e.count > 1) {
+        const badge = el('text', {
+          x: e.lw / 2 - 6, y: 3.6, 'font-size': 9.5, fill: fam.color,
+          'text-anchor': 'end', 'font-weight': 600,
+        }, lg);
+        badge.textContent = '×' + e.count;
+      }
+
+      e.g = grp;
+      grp.addEventListener('pointerenter', (ev) => showTip(ev, edgeTip(e)));
+      grp.addEventListener('pointermove', (ev) => moveTip(ev));
+      grp.addEventListener('pointerleave', hideTip);
+      grp.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        activeFamily = activeFamily === e.family ? null : e.family;
+        paintFilter();
+        renderLegend();
+      });
+    }
+
+    for (const n of state.nodes) {
+      const famColor = KIND_COLOR[n.kind] || KIND_COLOR.lan;
+      const grp = el('g', { class: 'ng-node is-' + n.kind, transform: `translate(${n.x} ${n.y})` }, layers.nodes);
+      el('rect', {
+        x: -n.w / 2, y: -n.h / 2, width: n.w, height: n.h, rx: 9,
+        fill: '#111722', stroke: famColor, 'stroke-opacity': n.kind === 'local' ? .85 : .4,
+        'stroke-width': n.kind === 'local' ? 1.6 : 1.1,
+      }, grp);
+      el('circle', { cx: -n.w / 2 + 9, cy: 0, r: 3, fill: famColor }, grp);
+      const t = el('text', {
+        x: -n.w / 2 + 17, y: 4, 'font-size': 12, fill: '#e6eefc', class: 'ng-ip',
+      }, grp);
+      t.textContent = n.ip;
+
+      if (n.badgeW) {
+        const x0 = n.w / 2 - n.badgeW - 4;
+        el('line', {
+          x1: x0 - 3, y1: -n.h / 2 + 6, x2: x0 - 3, y2: n.h / 2 - 6,
+          stroke: famColor, 'stroke-opacity': .28, 'stroke-width': 1,
+        }, grp);
+        const bt = el('text', {
+          x: x0 + n.badgeW / 2, y: 3.4, 'font-size': 9.5, fill: '#9fb2cf',
+          'text-anchor': 'middle', class: 'ng-badge',
+        }, grp);
+        bt.textContent = '◉' + n.listens.length;
+      }
+
+      grp.addEventListener('pointerenter', (ev) => showTip(ev, nodeTip(n)));
+      grp.addEventListener('pointermove', (ev) => moveTip(ev));
+      grp.addEventListener('pointerleave', hideTip);
+      grp.addEventListener('pointerdown', (ev) => startDrag(ev, n, grp));
+      grp.addEventListener('dblclick', (ev) => { ev.stopPropagation(); focusNode(n); });
+    }
+
+    paintFilter();
+    renderLegend();
+  }
+
+  function paintFilter() {
+    if (!state) return;
+    for (const e of state.edges) {
+      if (!e.g) continue;
+      const dim = activeFamily && e.family !== activeFamily;
+      e.g.style.opacity = dim ? 0.12 : 1;
+      e.g.style.pointerEvents = dim ? 'none' : 'auto';
+    }
+  }
+
+  // ===== 节点拖动 =====
+  function startDrag(ev, node, grp) {
+    ev.stopPropagation();
+    node.fixed = true;
+    const r = svg.getBoundingClientRect();
+    const toLocal = (e) => ({
+      x: (e.clientX - r.left - view.x) / view.k,
+      y: (e.clientY - r.top - view.y) / view.k,
+    });
+    const p0 = toLocal(ev);
+    const off = { x: node.x - p0.x, y: node.y - p0.y };
+    grp.classList.add('dragging');
+    grp.setPointerCapture(ev.pointerId);
+
+    const move = (e) => {
+      const p = toLocal(e);
+      node.x = p.x + off.x;
+      node.y = p.y + off.y;
+      // 拖动时局部小跑几步，让邻居跟着动，但不整图乱跳
+      simulate(3);
+      resolveOverlaps(6);
+      grp.setAttribute('transform', `translate(${node.x} ${node.y})`);
+      updateEdgeGeometry();
+    };
+    const up = (e) => {
+      grp.classList.remove('dragging');
+      try { grp.releasePointerCapture(e.pointerId); } catch (err) {}
+      grp.removeEventListener('pointermove', move);
+      grp.removeEventListener('pointerup', up);
+      grp.removeEventListener('pointercancel', up);
+      node.fixed = false;
+      simulate(60);
+      resolveOverlaps(40);
+      placeLabels();
+      draw();
+    };
+    grp.addEventListener('pointermove', move);
+    grp.addEventListener('pointerup', up);
+    grp.addEventListener('pointercancel', up);
+  }
+
+  function updateEdgeGeometry() {
+    for (const e of state.edges) {
+      if (!e.g) continue;
+      const g = curveOf(e);
+      const paths = e.g.querySelectorAll('path');
+      const d = `M${g.x1},${g.y1} Q${g.cx},${g.cy} ${g.x2},${g.y2}`;
+      paths[0].setAttribute('d', d);
+      if (paths[1]) paths[1].setAttribute('d', d);
+      const lg = e.g.querySelector('.ng-elabel');
+      if (lg) lg.setAttribute('transform', `translate(${e.lx} ${e.ly})`);
+    }
+    for (const n of state.nodes) {
+      const g = layers.nodes.querySelector(`.ng-node[data-ip="${cssEsc(n.ip)}"]`);
+      if (g) g.setAttribute('transform', `translate(${n.x} ${n.y})`);
+    }
+  }
+
+  function cssEsc(s) {
+    return String(s).replace(/["\\]/g, '\\$&');
+  }
+
+  function focusNode(n) {
+    if (!svg) return;
+    const r = svg.getBoundingClientRect();
+    const k = Math.min(2.2, view.k * 1.6);
+    view.k = k;
+    view.x = r.width / 2 - n.x * k;
+    view.y = r.height / 2 - n.y * k;
+    applyTransform();
+  }
+
+  // ===== 提示气泡 =====
+  function nodeTip(n) {
+    const rows = [`<b>${n.ip}</b> · ${n.kind === 'local' ? '本机' : n.kind === 'lan' ? '内网' : '外网'}`];
+    if (n.listens && n.listens.length) {
+      const shown = n.listens.slice(0, 8).map((l) => `${svcLabel(l.service, l.port, l.proto)}/${l.proto}`);
+      const more = n.listens.length > shown.length ? ` … 共 ${n.listens.length} 个` : '';
+      rows.push('监听：' + shown.join('、') + more);
+    }
+    if (n.degree) rows.push(`连接端点：${n.degree}`);
+    return rows.join('<br>');
+  }
+  function edgeTip(e) {
+    const dir = e.state ? ` · ${e.state}` : '';
+    return `<b>${e.service}:${e.port}</b> (${e.proto}${dir})<br>${e.source} → ${e.target}` +
+      (e.count > 1 ? `<br>合并 ${e.count} 条连接` : '');
+  }
+  function showTip(ev, html) {
+    const tip = document.getElementById('ng-tip');
+    if (!tip) return;
+    tip.innerHTML = html;
+    tip.classList.remove('hidden');
+    moveTip(ev);
+  }
+  function moveTip(ev) {
+    const tip = document.getElementById('ng-tip');
+    if (!tip || tip.classList.contains('hidden') || !panel) return;
+    const r = panel.getBoundingClientRect();
+    let x = ev.clientX - r.left + 14;
+    let y = ev.clientY - r.top + 16;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    if (x + tw > r.width - 8) x = r.width - tw - 8;
+    if (y + th > r.height - 8) y = r.height - th - 8;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+  }
+  function hideTip() {
+    const tip = document.getElementById('ng-tip');
+    if (tip) tip.classList.add('hidden');
+  }
+
+  // ===== 图例 =====
+  function renderLegend() {
+    const box = document.getElementById('ng-legend');
+    if (!box || !state) return;
+    box.textContent = '';
+    const used = new Map();
+    for (const e of state.edges) used.set(e.family, (used.get(e.family) || 0) + 1);
+    const order = Object.keys(FAMILY).filter((f) => used.has(f));
+    for (const f of order) {
+      const fam = FAMILY[f];
+      const chip = document.createElement('button');
+      chip.className = 'ng-chip' + (activeFamily === f ? ' on' : '');
+      chip.innerHTML = `<svg viewBox="0 0 16 16" width="11" height="11" style="color:${fam.color}">` +
+        `<use href="#ng-ico-${fam.icon}" x="0" y="0" width="16" height="16"></use></svg><span>${fam.name}</span>` +
+        `<i>${used.get(f)}</i>`;
+      chip.addEventListener('click', () => {
+        activeFamily = activeFamily === f ? null : f;
+        paintFilter();
+        renderLegend();
+      });
+      box.appendChild(chip);
+    }
+  }
+
+  // ===== 数据装载 =====
+  function prepare(g) {
+    const width = Math.max(320, svg.clientWidth || 640);
+    const height = Math.max(240, svg.clientHeight || 420);
+    const nodes = (g.nodes || []).map((n) => {
+      const label = n.ip;
+      const listens = n.listens || [];
+      const badgeW = listens.length ? 12 + String(listens.length).length * 6.6 : 0;
+      return {
+        ip: n.ip, kind: n.kind || 'lan', degree: n.degree || 0, listens,
+        w: textWidth(label, 12) + 32 + (badgeW ? badgeW + 8 : 0), h: 26, badgeW,
+        x: 0, y: 0, dx: 0, dy: 0, fixed: false,
+      };
+    });
+    const byIP = new Map(nodes.map((n) => [n.ip, n]));
+
+    // 同一对节点之间多条线时，靠曲率把它们分开
+    const pairCount = new Map();
+    const edges = [];
+    for (const e of g.edges || []) {
+      const a = byIP.get(e.source), b = byIP.get(e.target);
+      if (!a || !b) continue;
+      const key = [e.source, e.target].sort().join('|');
+      const idx = pairCount.get(key) || 0;
+      pairCount.set(key, idx + 1);
+      const bends = [0, 0.5, -0.5, 0.85, -0.85, 1.1, -1.1];
+      edges.push({
+        ...e, a, b,
+        bend: bends[idx % bends.length],
+        label: svcLabel(e.service, e.port, e.proto),
+        ideal: 150 + (a.w + b.w) / 2 * 0.45 + Math.min(60, idx * 12),
+      });
+    }
+    // 同一台机器有多个 IP（多网卡）时，用一条虚线把它们连起来，避免看成两台独立主机
+    const locals = nodes.filter((x) => x.kind === 'local');
+    const ties = [];
+    for (let i = 0; i + 1 < locals.length; i++) ties.push({ a: locals[i], b: locals[i + 1] });
+
+    state = { nodes, edges, ties, host: g.host || '', stats: g.stats || {}, note: g.note || '', width, height };
+    view.k = 1; view.x = 0; view.y = 0;
+  }
+
+  function render() {
+    if (!state) return;
+    const sub = document.getElementById('ng-sub');
+    const stats = document.getElementById('ng-stats');
+    if (sub) sub.textContent = state.host || '';
+    if (stats) {
+      const s = state.stats;
+      const bits = [`${state.nodes.length} 节点`, `${state.edges.length} 连线`];
+      if (s.establishe || s.established) bits.push(`${s.established} 条已建立`);
+      if (s.listens) bits.push(`${s.listens} 个监听`);
+      stats.textContent = bits.join(' · ');
+    }
+    const loading = document.getElementById('ng-loading');
+    if (loading) loading.classList.add('hidden');
+    svg.classList.remove('hidden');
+
+    if (!state.nodes.length) {
+      showEmpty(state.note || '远端没有可展示的连接');
+      return;
+    }
+    altClear();
+    relayout();
+    draw();
+    fitView();
+    if (state.note) showEmpty(state.note, true);
+  }
+
+  let emptyBox = null;
+  function altClear() {
+    if (emptyBox) { emptyBox.remove(); emptyBox = null; }
+  }
+  function showEmpty(msg, asNote) {
+    altClear();
+    if (!asNote) { svg.classList.add('hidden'); }
+    emptyBox = document.createElement('div');
+    emptyBox.className = 'ng-empty' + (asNote ? ' is-note' : '');
+    emptyBox.textContent = msg;
+    panel.querySelector('.ng-body').appendChild(emptyBox);
+  }
+
+  function fitView() {
+    if (!state || !state.nodes.length || !svg) return;
+    const r = svg.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of state.nodes) {
+      minX = Math.min(minX, n.x - n.w / 2); maxX = Math.max(maxX, n.x + n.w / 2);
+      minY = Math.min(minY, n.y - n.h / 2); maxY = Math.max(maxY, n.y + n.h / 2);
+    }
+    for (const e of state.edges) {
+      if (!e.lw) continue;
+      minX = Math.min(minX, e.lx - e.lw / 2); maxX = Math.max(maxX, e.lx + e.lw / 2);
+      minY = Math.min(minY, e.ly - e.lh / 2); maxY = Math.max(maxY, e.ly + e.lh / 2);
+    }
+    const pad = 40;
+    const k = Math.min(1.35, Math.max(0.4, Math.min((r.width - pad * 2) / (maxX - minX || 1), (r.height - pad * 2) / (maxY - minY || 1))));
+    view.k = k;
+    view.x = r.width / 2 - ((minX + maxX) / 2) * k;
+    view.y = r.height / 2 - ((minY + maxY) / 2) * k;
+    applyTransform();
+  }
+
+  // ===== 对外接口 =====
+  async function refresh() {
+    if (!state || !state.connId) return;
+    await load(state.connId, state.name);
+  }
+
+  async function load(connId, name) {
+    if (!panel) buildPanel();
+    if (!panel) return;
+    const loading = document.getElementById('ng-loading');
+    const stats = document.getElementById('ng-stats');
+    if (loading) { loading.classList.remove('hidden'); loading.textContent = '正在采集远端连接…'; }
+    svg.classList.add('hidden');
+    altClear();
+
+    if (abortCtl) abortCtl.abort();
+    abortCtl = new AbortController();
+    try {
+      const res = await fetch(`/api/ssh/${connId}/netgraph`, { signal: abortCtl.signal });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      prepare(data);
+      state.connId = connId;
+      state.name = name || '';
+      render();
+      if (state.stats && state.stats.sockets === 0 && !state.nodes.length) {
+        showEmpty(data.note || '远端没有可展示的连接');
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      if (loading) {
+        loading.classList.remove('hidden');
+        loading.textContent = '采集失败：' + (e.message || e);
+      }
+      if (stats) stats.textContent = '';
+      svg.classList.add('hidden');
+    }
+  }
+
+  function open(connId, name) {
+    if (!panel) buildPanel();
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    panel.style.left = '';
+    panel.style.top = '';
+    panel.style.right = '';
+    if (!svg.clientWidth) {
+      // 首次打开时面板还没布局完成，等一帧再取尺寸
+      requestAnimationFrame(() => { if (state) { state.width = svg.clientWidth || 640; state.height = svg.clientHeight || 420; } });
+    }
+    load(connId, name);
+  }
+
+  function close() {
+    if (abortCtl) { abortCtl.abort(); abortCtl = null; }
+    if (panel) panel.classList.add('hidden');
+    hideTip();
+  }
+
+  function isOpen() {
+    return !!(panel && !panel.classList.contains('hidden'));
+  }
+
+  window.RCMNetgraph = { open, close, isOpen, refresh };
+})();
