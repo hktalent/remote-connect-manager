@@ -313,8 +313,11 @@
     simulate(560);
     separateEdges(180);
     resolveOverlaps(220);
-    separateEdges(120);
+    spreadFans(240);
+    separateEdges(100);
     resolveOverlaps(120);
+    spreadFans(120);
+    avoidNodes();
     placeLabels();
   }
 
@@ -382,9 +385,87 @@
     }
   }
 
+  // 扇出展开：一个节点连了很多对端时，把对端在角度上摊开，
+  // 否则所有连线挤成一束，标签再聪明也没地方贴
+  function spreadFans(iters) {
+    const nbr = new Map();
+    for (const e of state.edges) {
+      if (!e.a || !e.b || e.a === e.b) continue;
+      if (!nbr.has(e.a)) nbr.set(e.a, []);
+      if (!nbr.has(e.b)) nbr.set(e.b, []);
+      nbr.get(e.a).push(e.b);
+      nbr.get(e.b).push(e.a);
+    }
+    for (let it = 0; it < iters; it++) {
+      let moved = false;
+      for (const [h, list] of nbr) {
+        if (list.length < 3) continue;
+        for (let i = 0; i < list.length; i++) {
+          for (let j = i + 1; j < list.length; j++) {
+            const p = list[i], q = list[j];
+            if (p === q) continue;
+            const ux = p.x - h.x, uy = p.y - h.y;
+            const vx = q.x - h.x, vy = q.y - h.y;
+            const up = Math.hypot(ux, uy) || 1, vp = Math.hypot(vx, vy) || 1;
+            const dot = Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (up * vp)));
+            const ang = Math.acos(dot);
+            const r = (up + vp) / 2;
+            // 两个对端在圆周上需要拉开的最小角度（够放下两个标签）
+            const needAng = ((p.w + q.w) / 2 + 58) / Math.max(120, r);
+            if (ang >= needAng) continue;
+            moved = true;
+            const cross = ux * vy - uy * vx;          // >0：q 在 p 的逆时针侧
+            const sign = cross >= 0 ? 1 : -1;
+            const step = ((needAng - ang) / 2) * r;
+            // p 往一侧转、q 往另一侧转，中间的夹角变大
+            if (!p.fixed) { p.x += (-uy / up) * step * -sign; p.y += (ux / up) * step * -sign; }
+            if (!q.fixed) { q.x += (-vy / vp) * step * sign; q.y += (vx / vp) * step * sign; }
+          }
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
+  // 连线不穿过无关节点：某条线正好压住第三个节点时，加大曲率把它绕开
+  function avoidNodes() {
+    for (const e of state.edges) {
+      if (!e.a || !e.b || e.a === e.b) continue;
+      const others = state.nodes.filter((n) => n !== e.a && n !== e.b);
+      const clear = () => {
+        const g = curveOf(e);
+        for (let t = 0.12; t <= 0.88; t += 0.04) {
+          const pt = curvePointAt(g, t);
+          for (const n of others) {
+            const rr = Math.max(n.w, 0) / 2 + 30;
+            if (Math.hypot(pt.x - n.x, pt.y - n.y) < Math.hypot(n.w / 2, n.h / 2) + 22) return false;
+          }
+        }
+        return true;
+      };
+      if (clear()) continue;
+      const base = e.bend || 0;
+      const dir = base >= 0 ? 1 : -1;
+      for (const mag of [0.35, 0.55, 0.75, 0.95, 1.15, 1.35]) {
+        e.bend = dir * mag;
+        if (clear()) break;
+      }
+    }
+  }
+
   // 有连线的两个节点之间保持足够距离，否则「服务:端口」标签没地方放
   function separateEdges(iters) {
-    const minLen = (a, b) => Math.max(170, (a.w + b.w) / 2 + 120);
+    // 节点上挂的连线越多，越需要更长的边来容纳「服务:端口」标签
+    const deg = new Map();
+    for (const e of state.edges) {
+      if (!e.a || !e.b || e.a === e.b) continue;
+      deg.set(e.a, (deg.get(e.a) || 0) + 1);
+      deg.set(e.b, (deg.get(e.b) || 0) + 1);
+    }
+    const minLen = (a, b) => {
+      const fan = Math.max(deg.get(a) || 1, deg.get(b) || 1);
+      return Math.max(170, (a.w + b.w) / 2 + 120 + Math.min(120, 14 * (fan - 1)));
+    };
     for (let it = 0; it < iters; it++) {
       let moved = false;
       for (const e of state.edges) {
@@ -438,55 +519,133 @@
   }
 
   // 连线标签：先偏离连线，再与节点框、其它标签互斥，避免压住节点或互相叠字
+  // 曲线上取点与切线角度（t∈[0,1]）
+  function curvePointAt(g, t) {
+    const mt = 1 - t;
+    return {
+      x: mt * mt * g.x1 + 2 * mt * t * g.cx + t * t * g.x2,
+      y: mt * mt * g.y1 + 2 * mt * t * g.cy + t * t * g.y2,
+      // B'(t) = 2(1-t)(C-P1) + 2t(P2-C)
+      dx: 2 * mt * (g.cx - g.x1) + 2 * t * (g.x2 - g.cx),
+      dy: 2 * mt * (g.cy - g.y1) + 2 * t * (g.y2 - g.cy),
+    };
+  }
+
+  // 标签跟随线条方向：贴着曲线放，文字旋转到切线方向（超过 ±90° 就翻转，保证不倒着看）
   function placeLabels() {
-    const labels = [];
+    const placed = [];
+    const nodes = state.nodes.map((n) => ({ x: n.x, y: n.y, hw: n.w / 2 + 16, hh: n.h / 2 + 12 }));
+    // 长线优先挑位置，短线只剩边角可选
+    const order = state.edges.slice().sort((a, b) => Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) - Math.hypot(a.b.x - a.a.x, a.b.y - a.a.y));
+
+    // 同一个节点发出的多条线：按角度排序，把标签沿半径方向错开（仍贴在各自线上）
+    const fan = new Map();      // node -> [edge...]
     for (const e of state.edges) {
-      const g = curveOf(e);
-      // 沿连线错开取样点，避免从同一节点发出的多条线标签挤成一列
-      const t = 0.5 + (((state.edges.indexOf(e)) % 3) - 1) * 0.12;
-      const mt = 1 - t;
-      let x = mt * mt * g.x1 + 2 * mt * t * g.cx + t * t * g.x2;
-      let y = mt * mt * g.y1 + 2 * mt * t * g.cy + t * t * g.y2;
-      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
-      const d = Math.max(1, Math.hypot(dx, dy));
-      const side = (e.bend || 0) >= 0 ? 1 : -1;
-      x += (-dy / d) * 14 * side;
-      y += (dx / d) * 14 * side;
-      e.lx = x;
-      e.ly = y;
-      e.lw = textWidth(e.label, 10.5) + (e.count > 1 ? 40 : 24);
-      e.lh = 18;
-      labels.push(e);
+      if (!e.a || !e.b || e.a === e.b) continue;
+      for (const n of [e.a, e.b]) {
+        if (!fan.has(n)) fan.set(n, []);
+        fan.get(n).push(e);
+      }
     }
-    for (let it = 0; it < 90; it++) {
-      let moved = false;
-      for (const lb of labels) {
-        for (const n of state.nodes) {
-          const dx = lb.lx - n.x, dy = lb.ly - n.y;
-          const ox = (lb.lw + n.w) / 2 + 10 - Math.abs(dx);
-          const oy = (lb.lh + n.h) / 2 + 10 - Math.abs(dy);
-          if (ox > 0 && oy > 0) {
-            moved = true;
-            if (ox < oy) lb.lx += (dx >= 0 ? ox : -ox);
-            else lb.ly += (dy >= 0 ? oy : -oy);
+    const targetT = new Map();
+    for (const [n, list] of fan) {
+      if (list.length < 2) continue;
+      const sorted = list.slice().sort((x, y) => {
+        const ox = x.a === n ? x.b : x.a, oy = y.a === n ? y.b : y.a;
+        return Math.atan2(ox.y - n.y, ox.x - n.x) - Math.atan2(oy.y - n.y, oy.x - n.x);
+      });
+      sorted.forEach((e, i) => {
+        // 度数高的一端说了算，保证扇出的那一侧错开最明显
+        const prev = targetT.get(e);
+        if (!prev || list.length >= prev.n) {
+          targetT.set(e, { n: list.length, t: 0.36 + 0.28 * (i / (sorted.length - 1)) });
+        }
+      });
+    }
+
+    for (const e of order) {
+      // 宽度留出图标 + 计数徽标的余量，宁可比实际略宽，避让才靠谱
+      const tw = textWidth(e.label, 10.5);
+      e.lw = tw + (e.count > 1 ? 54 : 34);      // 避让用的宽度（含安全余量）
+      e.drawW = tw + (e.count > 1 ? 44 : 24);   // 实际画出来的宽度（贴合内容）
+      e.lh = 17;
+      const g = curveOf(e);
+      // 标签中心不能离端点太近，否则标签头会戳进节点方框里
+      const edgeLen = Math.max(1, Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y));
+      const minT = Math.min(0.5, (e.drawW / 2 + e.a.w / 2 + 14) / edgeLen);
+      const maxT = Math.max(0.5, 1 - (e.drawW / 2 + e.b.w / 2 + 14) / edgeLen);
+      const t0 = Math.min(maxT, Math.max(minT, (targetT.get(e) || { t: 0.5 }).t));
+      // 以扇出目标位置为中心前后试位：标签始终贴在自己的线上，只沿线条滑动
+      const cands = [t0];
+      for (const d of [0.06, 0.12, 0.18, 0.24, 0.3]) {
+        cands.push(t0 - d, t0 + d);
+      }
+      let best = null;
+
+      for (const t of cands) {
+        if (t < Math.max(0.1, minT) || t > Math.min(0.9, maxT)) continue;
+        const pt = curvePointAt(g, t);
+        let ang = Math.atan2(pt.dy, pt.dx);
+        if (ang > Math.PI / 2) ang -= Math.PI;
+        else if (ang < -Math.PI / 2) ang += Math.PI;
+
+        const ca = Math.abs(Math.cos(ang)), sa = Math.abs(Math.sin(ang));
+        const hw = (e.lw * ca + e.lh * sa) / 2 + 3;
+        const hh = (e.lw * sa + e.lh * ca) / 2 + 3;
+        const box = { x: pt.x, y: pt.y, hw, hh };
+
+        let score = Math.abs(t - t0) * 0.8;   // 越靠近目标位置越自然
+        for (const n of nodes) {
+          if (Math.abs(box.x - n.x) < box.hw + n.hw && Math.abs(box.y - n.y) < box.hh + n.hh) score += 12;
+        }
+        for (const o of placed) {
+          if (Math.abs(box.x - o.x) < box.hw + o.hw && Math.abs(box.y - o.y) < box.hh + o.hh) score += 8;
+        }
+        if (!best || score < best.score) best = { t, ang, box, score };
+        if (score < Math.abs(t - t0) * 0.8 + 0.01) break;  // 零碰撞就取最靠目标位置的
+      }
+
+      // 贴线仍是首选；万一某一小段横跨别的节点，允许沿法线微移半个标签高度，
+      // 视觉上依然贴在线上，但不会压住节点
+      if (best.score > Math.abs(best.t - t0) * 0.8 + 0.5) {
+        for (const off of [8, -8, 14, -14]) {
+          const pt = curvePointAt(g, best.t);
+          const len = Math.hypot(pt.dx, pt.dy) || 1;
+          const nx = -pt.dy / len, ny = pt.dx / len;
+          const box = {
+            x: pt.x + nx * off,
+            y: pt.y + ny * off,
+            hw: best.box.hw, hh: best.box.hh,
+          };
+          let score = Math.abs(off) * 0.02;
+          for (const n of nodes) {
+            if (Math.abs(box.x - n.x) < box.hw + n.hw && Math.abs(box.y - n.y) < box.hh + n.hh) score += 12;
           }
+          for (const o of placed) {
+            if (Math.abs(box.x - o.x) < box.hw + o.hw && Math.abs(box.y - o.y) < box.hh + o.hh) score += 8;
+          }
+          if (score < best.score) { best.score = score; best.box = box; }
+          if (score <= Math.abs(off) * 0.02 + 0.01) break;
         }
       }
-      for (let i = 0; i < labels.length; i++) {
-        const a = labels[i];
-        for (let j = i + 1; j < labels.length; j++) {
-          const b = labels[j];
-          const dx = b.lx - a.lx, dy = b.ly - a.ly;
-          const ox = (a.lw + b.lw) / 2 + 6 - Math.abs(dx);
-          const oy = (a.lh + b.lh) / 2 + 4 - Math.abs(dy);
-          if (ox > 0 && oy > 0) {
-            moved = true;
-            const s = (oy / 2) * (dy >= 0 ? 1 : -1);
-            a.ly -= s; b.ly += s;
-          }
-        }
+
+      // 同一对节点的第 2 条起，把标签沿法线往自己曲线外侧挪 7px：
+      // 仍在线上（不到半个胶囊高），但两个胶囊不会在中间打架
+      let ox = best.box.x, oy = best.box.y;
+      if (e.pairIdx) {
+        const pt = curvePointAt(g, best.t);
+        const len = Math.hypot(pt.dx, pt.dy) || 1;
+        const side = (e.bend || 0) >= 0 ? 1 : -1;
+        ox += (-pt.dy / len) * 9 * side;
+        oy += (pt.dx / len) * 9 * side;
       }
-      if (!moved) break;
+
+      e.lx = ox;
+      e.ly = oy;
+      e.langle = best.ang * 180 / Math.PI;
+      e.lwBox = best.box.hw * 2;
+      e.lhBox = best.box.hh * 2;
+      placed.push(best.box);
     }
   }
 
@@ -495,7 +654,7 @@
     const a = e.a, b = e.b;
     const dx = b.x - a.x, dy = b.y - a.y;
     const dist = Math.max(1, Math.hypot(dx, dy));
-    const bend = (e.bend || 0) * Math.min(80, dist * 0.22);
+    const bend = (e.bend || 0) * Math.min(110, dist * 0.3);
     const nx = -dy / dist, ny = dx / dist;
     return {
       x1: a.x, y1: a.y, x2: b.x, y2: b.y,
@@ -538,27 +697,32 @@
 
       const lg = el('g', {
         class: 'ng-elabel',
-        transform: `translate(${e.lx} ${e.ly})`,
+        transform: `translate(${e.lx} ${e.ly}) rotate(${(e.langle || 0).toFixed(2)})`,
       }, layers.labels || grp);
+      const dw = e.drawW || e.lw;
       el('rect', {
-        x: -e.lw / 2, y: -e.lh / 2, width: e.lw, height: e.lh, rx: 9,
+        x: -dw / 2, y: -e.lh / 2, width: dw, height: e.lh, rx: 8.5,
         fill: '#0d1119', stroke: fam.color, 'stroke-opacity': .45,
       }, lg);
       const use = el('use', {
-        href: '#ng-ico-' + fam.icon, x: -e.lw / 2 + 5, y: -5, width: 10, height: 10,
+        href: '#ng-ico-' + fam.icon, x: -dw / 2 + 5, y: -5, width: 10, height: 10,
       }, lg);
       use.setAttribute('style', `color:${fam.color}`);
       const t = el('text', {
-        x: -e.lw / 2 + 18, y: 3.6, 'font-size': 10.5, fill: '#cfd9ea', class: 'ng-elabel-text',
+        x: -dw / 2 + 18, y: 3.6, 'font-size': 10.5, fill: '#cfd9ea', class: 'ng-elabel-text',
       }, lg);
       t.textContent = e.label;
       if (e.count > 1) {
         const badge = el('text', {
-          x: e.lw / 2 - 6, y: 3.6, 'font-size': 9.5, fill: fam.color,
+          x: dw / 2 - 6, y: 3.6, 'font-size': 9.5, fill: fam.color,
           'text-anchor': 'end', 'font-weight': 600,
         }, lg);
         badge.textContent = '×' + e.count;
       }
+
+      lg.addEventListener('pointerenter', (ev) => showTip(ev, edgeTip(e)));
+      lg.addEventListener('pointermove', (ev) => moveTip(ev));
+      lg.addEventListener('pointerleave', hideTip);
 
       e.g = grp;
       grp.addEventListener('pointerenter', (ev) => showTip(ev, edgeTip(e)));
@@ -776,6 +940,7 @@
     const byIP = new Map(nodes.map((n) => [n.ip, n]));
 
     // 同一对节点之间多条线时，靠曲率把它们分开
+    // 同一对节点之间多条线时，靠曲率把它们分开
     const pairCount = new Map();
     const edges = [];
     for (const e of g.edges || []) {
@@ -784,10 +949,11 @@
       const key = [e.source, e.target].sort().join('|');
       const idx = pairCount.get(key) || 0;
       pairCount.set(key, idx + 1);
-      const bends = [0, 0.5, -0.5, 0.85, -0.85, 1.1, -1.1];
+      const bends = [0, 0.75, -0.75, 1.15, -1.15, 1.5, -1.5];
       edges.push({
         ...e, a, b,
         bend: bends[idx % bends.length],
+        pairIdx: idx,
         label: svcLabel(e.service, e.port, e.proto),
         ideal: 150 + (a.w + b.w) / 2 * 0.45 + Math.min(60, idx * 12),
       });
@@ -852,9 +1018,9 @@
       minY = Math.min(minY, n.y - n.h / 2); maxY = Math.max(maxY, n.y + n.h / 2);
     }
     for (const e of state.edges) {
-      if (!e.lw) continue;
-      minX = Math.min(minX, e.lx - e.lw / 2); maxX = Math.max(maxX, e.lx + e.lw / 2);
-      minY = Math.min(minY, e.ly - e.lh / 2); maxY = Math.max(maxY, e.ly + e.lh / 2);
+      if (!e.lwBox) continue;
+      minX = Math.min(minX, e.lx - e.lwBox / 2); maxX = Math.max(maxX, e.lx + e.lwBox / 2);
+      minY = Math.min(minY, e.ly - e.lhBox / 2); maxY = Math.max(maxY, e.ly + e.lhBox / 2);
     }
     const pad = 40;
     const k = Math.min(1.35, Math.max(0.4, Math.min((r.width - pad * 2) / (maxX - minX || 1), (r.height - pad * 2) / (maxY - minY || 1))));
