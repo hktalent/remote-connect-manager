@@ -1529,6 +1529,75 @@ function installVncFallbackCursor() {
   RFB.cursors.__arrow = true;
 }
 
+// macOS 的 Option 在浏览器里是「组合键」，两处会让远端收不到真正的 Alt：
+//   1) noVNC 认为 Mac 的 Option 更像 AltGr，把 Alt_L 改写成 Mode_switch(0xFF7E)，
+//      远端 macOS 不认这个 keysym，修饰键等于没按下 —— Option+点击（Safari 强制刷新）、⌥⌘R 全部失效；
+//   2) Option+R 的 keydown.key 是组合出来的字符 "®"（0xAE），远端收到的是字符而不是 Alt+r。
+// 所以在容器捕获阶段抢下 Option 相关按键：自己发真正的 Alt_L/Alt_R，字母/数字/符号按物理键位发。
+const VNC_ALT_KEYSYM = { AltLeft: 0xFFE9, AltRight: 0xFFEA };
+const VNC_LATIN_KEYSYM = (() => {
+  const m = {};
+  for (let i = 0; i < 26; i++) m['Key' + String.fromCharCode(65 + i)] = 0x61 + i;
+  for (let i = 0; i <= 9; i++) m['Digit' + i] = 0x30 + i;
+  return Object.assign(m, {
+    Minus: 0x2D, Equal: 0x3D, BracketLeft: 0x5B, BracketRight: 0x5D, Backslash: 0x5C,
+    Semicolon: 0x3B, Quote: 0x27, Comma: 0x2C, Period: 0x2E, Slash: 0x2F,
+    Backquote: 0x60, Space: 0x20,
+  });
+})();
+
+function installVncAltKeys(rfb, host) {
+  if (rfb.__altKeysInstalled) return;
+  rfb.__altKeysInstalled = true;
+  const held = { AltLeft: false, AltRight: false };
+
+  const sendAlt = (code, down) => {
+    held[code] = down;
+    try { rfb.sendKey(VNC_ALT_KEYSYM[code], code, down); } catch (e) {}
+  };
+  const releaseAll = () => {
+    Object.keys(held).forEach((code) => { if (held[code]) sendAlt(code, false); });
+  };
+  const isAlt = (e) => e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight';
+
+  const onKeyDown = (e) => {
+    if (isAlt(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!held[e.code]) sendAlt(e.code, true);
+      return;
+    }
+    if (!e.altKey) return;
+    const sym = VNC_LATIN_KEYSYM[e.code];
+    // 方向键/F1 之类的 key 本身就是正确 keysym，交回 noVNC
+    if (!sym) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // 敲一下即可：Alt 已经由上面单独发下去了，远端 macOS 会自己组合出 ⌥R 的效果
+    try {
+      rfb.sendKey(sym, e.code, true);
+      rfb.sendKey(sym, e.code, false);
+    } catch (err) {}
+  };
+  const onKeyUp = (e) => {
+    if (!isAlt(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (held[e.code]) sendAlt(e.code, false);
+  };
+
+  host.addEventListener('keydown', onKeyDown, true);
+  host.addEventListener('keyup', onKeyUp, true);
+  // 焦点跑掉时按键收不到 keyup，不能把 Alt 留在按下状态
+  window.addEventListener('blur', releaseAll);
+  rfb.__altKeysCleanup = () => {
+    host.removeEventListener('keydown', onKeyDown, true);
+    host.removeEventListener('keyup', onKeyUp, true);
+    window.removeEventListener('blur', releaseAll);
+    releaseAll();
+  };
+}
+
 function startVNCSession(conn, stage) {
   if (!window.RFB) {
     alert('noVNC 尚未加载完成，请稍后重试');
@@ -1548,6 +1617,8 @@ function startVNCSession(conn, stage) {
   rfb.resizeSession = false;
   // 服务端光标全透明（macOS/ARD 的常态）时改用兜底箭头；服务端真的发了光标则不生效
   rfb.showDotCursor = true;
+  // macOS 的 Option 默认被 noVNC 改写成 Mode_switch，远端收不到 Alt，这里纠正
+  installVncAltKeys(rfb, div);
   // 画质预设：qualityLevel 越高越清晰，compressionLevel 越高越省带宽
   const presets = { high: [9, 3], medium: [6, 6], low: [3, 9] };
   const [ql, cl] = presets[conn.vnc_quality] || presets.medium;
@@ -1604,6 +1675,7 @@ function startVNCSession(conn, stage) {
     paste: (text) => { try { rfb.clipboardPasteFrom(text); } catch (e) {} },
     close: () => {
       sess.closed = true;
+      try { rfb.__altKeysCleanup && rfb.__altKeysCleanup(); } catch (e) {}
       try { vncRO && vncRO.disconnect(); } catch (e) {}
       try { rfb.disconnect(); } catch (e) {}
     },
