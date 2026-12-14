@@ -1,10 +1,11 @@
 package vnc
 
 import (
-	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -12,7 +13,7 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	CheckOrigin:  func(r *http.Request) bool { return true },
 	Subprotocols: []string{"binary"},
 }
 
@@ -30,8 +31,10 @@ func HandleVNC(c *gin.Context) {
 	}
 	defer ws.Close()
 
-	vncAddr := fmt.Sprintf("%s:%d", conn.Host, conn.Port)
-	vncConn, err := net.Dial("tcp", vncAddr)
+	// 用 JoinHostPort 而不是 fmt.Sprintf：IPv6 地址需要方括号
+	vncAddr := net.JoinHostPort(conn.Host, strconv.Itoa(conn.Port))
+	// 必须带超时：黑洞地址上 net.Dial 会一直挂着，前端永远停在「正在连接」
+	vncConn, err := net.DialTimeout("tcp", vncAddr, 10*time.Second)
 	if err != nil {
 		ws.WriteJSON(gin.H{"error": err.Error()})
 		return

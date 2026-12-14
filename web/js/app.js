@@ -1519,19 +1519,84 @@ function startVNCSession(conn, stage) {
     },
   };
 
-  // VNC 服务器需要密码时自动带出已保存的密码，或提示输入
-  rfb.addEventListener('credentialsrequired', () => {
-    const pwd = conn.password || prompt('请输入 VNC 密码：') || '';
-    rfb.sendCredentials({ password: pwd });
+  // 记录认证进度：Apple 的 ARD 认证（security type 30）要求用户名+密码，
+  // 密码错了会再次抛出 credentialsrequired；没有上限就会无限弹窗、永远连不上
+  let credRounds = 0;
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
+    'color:#c9c9c9;font-size:13px;line-height:1.7;text-align:center;padding:24px;pointer-events:none';
+  overlay.textContent = '正在连接 VNC…';
+  stage.appendChild(overlay);
+
+  let settled = false;
+  const say = (text) => { if (overlay.isConnected) overlay.textContent = text; };
+  const fail = (text) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(connectTimer);
+    sess.failed = true;
+    sess.online = false;
+    stopBackgroundUpdater(sess);
+    syncConnStatus();
+    say(text);
+  };
+  // 一直停在「正在连接」说明握手卡住（例如远端不是 RFB、或代理通了但服务端不回包）
+  const connectTimer = setTimeout(() => {
+    if (settled) return;
+    fail('VNC 连接超时：15 秒内未收到远端画面，请检查地址/端口是否可达、服务端是否为标准 VNC');
+    try { rfb.disconnect(); } catch (e) {}
+  }, 15000);
+
+  rfb.addEventListener('credentialsrequired', (e) => {
+    const types = (e.detail && e.detail.types) || ['username', 'password'];
+    const creds = {};
+    if (types.indexOf('username') >= 0) creds.username = conn.username || '';
+    if (types.indexOf('password') >= 0) {
+      // 第一轮先用保存的密码；被拒绝后再问一次，之后判定失败，不再无限弹窗
+      if (credRounds === 0 && conn.password) {
+        creds.password = conn.password;
+      } else if (credRounds <= 1) {
+        const input = prompt('请输入 VNC 密码：');
+        if (input === null) {
+          fail('已取消输入密码');
+          try { rfb.disconnect(); } catch (err) {}
+          return;
+        }
+        creds.password = input;
+      } else {
+        fail('VNC 认证失败：用户名或密码不正确（Apple 远程管理需要「用户名 + VNC 密码」）');
+        try { rfb.disconnect(); } catch (err) {}
+        return;
+      }
+    }
+    credRounds += 1;
+    rfb.sendCredentials(creds);
   });
 
-  rfb.addEventListener('connect', () => { sess.online = true; });
-  rfb.addEventListener('disconnect', () => {
+  rfb.addEventListener('connect', () => {
+    settled = true;
+    clearTimeout(connectTimer);
+    overlay.remove();
+    sess.online = true;
+    syncConnStatus();
+  });
+  rfb.addEventListener('securityfailure', (e) => {
+    const reason = (e.detail && e.detail.reason) || '用户名或密码不正确';
+    fail('VNC 认证失败：' + reason);
+  });
+  rfb.addEventListener('disconnect', (e) => {
+    clearTimeout(connectTimer);
     if (sess.closed) return;
     // 只有真连上过才保存最后一帧；连不上时截出来只是黑屏/错误页
     if (sess.online === true) refreshCardBackground(sess);
     else { sess.failed = true; stopBackgroundUpdater(sess); }
+    if (!settled) {
+      settled = true;
+      const clean = !!(e.detail && e.detail.clean);
+      say(clean ? 'VNC 连接被远端关闭' : 'VNC 连接失败：握手未完成（密码错误、无权限，或服务端未返回画面）');
+    }
     sess.online = false;
+    syncConnStatus();
   });
 
   // 远端桌面里复制文本 → 本地系统剪贴板
