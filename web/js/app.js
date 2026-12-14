@@ -46,6 +46,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-zoom-out').addEventListener('click', () => changeZoom(-0.1));
   document.getElementById('btn-zoom-reset').addEventListener('click', () => setZoom(1));
   document.getElementById('btn-fullscreen').addEventListener('click', toggleFullscreen);
+  document.getElementById('btn-vnc-fill').addEventListener('click', () => {
+    const s = activeSession();
+    if (s && s.toggleFill) s.toggleFill();
+  });
   document.getElementById('btn-about').addEventListener('click', openAboutModal);
   document.getElementById('btn-upload').addEventListener('click', pickFileForUpload);
   document.getElementById('btn-sftp').addEventListener('click', () => {
@@ -720,6 +724,8 @@ function showViewer(sess) {
   document.getElementById('btn-tunnel').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-history').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-snippets').classList.toggle('hidden', type !== 'ssh');
+  document.getElementById('btn-vnc-fill').classList.toggle('hidden', type !== 'vnc');
+  syncVncFillButton();
   hideHistoryPanel();
   hideSnippetPanel();
   syncConnStatus();
@@ -729,6 +735,16 @@ function showViewer(sess) {
 function markCardLive(connId, live) {
   const card = document.querySelector(`.card[data-id="${connId}"]`);
   if (card) card.classList.toggle('live', live);
+}
+
+// VNC 显示模式按钮：底色高亮表示当前是「铺满裁切」，否则是「适应窗口」
+function syncVncFillButton() {
+  const btn = document.getElementById('btn-vnc-fill');
+  const sess = (typeof activeSession === 'function') ? activeSession() : null;
+  const on = !!(sess && sess.conn && sess.conn.type === 'vnc' && sess.fill);
+  btn.classList.toggle('on', on);
+  btn.title = on ? '当前：铺满（裁切溢出）→ 点击恢复「适应窗口」'
+                 : '当前：适应窗口（等比留边）→ 点击「铺满裁切」';
 }
 
 // 取该连接最后已知的 shell 目录（后端在会话断开后仍保留），用于登录/重连后还原
@@ -1484,11 +1500,41 @@ function startSSHSession(conn, stage, restoreCwd) {
 }
 
 // ====== VNC ======
+// Apple 的 ARD / macOS 屏幕共享不发光标形状（没有 Cursor pseudo-encoding），
+// noVNC 只能用初始的全透明光标，于是 canvas 的 cursor 变成 none —— 鼠标看不见。
+// noVNC 的兜底光标是 RFB.cursors.dot（3x3 小点），这里换成标准箭头，肉眼正常。
+function installVncFallbackCursor() {
+  const RFB = window.RFB;
+  if (!RFB || !RFB.cursors || RFB.cursors.__arrow) return;
+  const w = 18, h = 18;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.beginPath();
+  ctx.moveTo(1.5, 1.5);
+  ctx.lineTo(1.5, 13.5);
+  ctx.lineTo(4.6, 10.6);
+  ctx.lineTo(6.8, 15.6);
+  ctx.lineTo(9.1, 14.6);
+  ctx.lineTo(6.9, 9.7);
+  ctx.lineTo(11.2, 9.7);
+  ctx.closePath();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#000000';
+  ctx.stroke();
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  RFB.cursors.dot = { rgbaPixels: new Uint8ClampedArray(rgba), w, h, hotx: 1, hoty: 1 };
+  RFB.cursors.__arrow = true;
+}
+
 function startVNCSession(conn, stage) {
   if (!window.RFB) {
     alert('noVNC 尚未加载完成，请稍后重试');
     return null;
   }
+  installVncFallbackCursor();
   const div = document.createElement('div');
   div.id = 'vnc-container';
   div.style.width = '100%';
@@ -1500,6 +1546,8 @@ function startVNCSession(conn, stage) {
   const rfb = new window.RFB(div, url);
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
+  // 服务端光标全透明（macOS/ARD 的常态）时改用兜底箭头；服务端真的发了光标则不生效
+  rfb.showDotCursor = true;
   // 画质预设：qualityLevel 越高越清晰，compressionLevel 越高越省带宽
   const presets = { high: [9, 3], medium: [6, 6], low: [3, 9] };
   const [ql, cl] = presets[conn.vnc_quality] || presets.medium;
@@ -1508,13 +1556,55 @@ function startVNCSession(conn, stage) {
     rfb.compressionLevel = cl;
   } catch (e) {}
 
+  // noVNC 的 scaleViewport 只做「等比包含」(contain)：容器宽高比和远端桌面不一致时必然留黑边。
+  // 这台 macOS 的 VNC 服务端不支持 SetDesktopSize（实测 _supportsSetDesktopSize=false），
+  // 远端分辨率改不了，所以「铺满」只能按「等比覆盖」(cover) 放大再让容器裁掉溢出部分。
+  // 注意必须改 display 的 scale 本身，不能加 CSS transform——noVNC 用 scale 换算鼠标坐标，
+  // 用 transform 会让点击位置整体偏移。
+  const screen = div.firstElementChild;
+  if (screen) {
+    screen.style.overflow = 'hidden';
+    screen.style.justifyContent = 'center';
+    screen.style.alignItems = 'center';
+  }
+  let fillMode = false;
+  let zoomFactor = 1; // 头部 +/− 按钮：VNC 必须缩放 display 本身，不能用 CSS transform
+  const applyView = () => {
+    if (!screen) return;
+    const cw = div.clientWidth, ch = div.clientHeight;
+    const fw = rfb._fbWidth, fh = rfb._fbHeight;
+    if (!cw || !ch || !fw || !fh) return;
+    const ratio = (fillMode
+      ? Math.max(cw / fw, ch / fh)
+      : Math.min(cw / fw, ch / fh)) * zoomFactor;
+    try { rfb._display._rescale(ratio); } catch (e) {}
+    screen.style.overflow = 'hidden';
+  };
+  // 包一层：无论 noVNC 自己何时重算（容器尺寸变化 / 窗口 resize），都用我们的规则覆盖
+  const origUpdateScale = rfb._updateScale.bind(rfb);
+  rfb._updateScale = () => {
+    try { origUpdateScale(); } catch (e) {}
+    applyView();
+  };
+
   const sess = {
     conn, stage, element: div, zoom: 1, timer: null, closed: false, online: null, failed: false,
+    fill: false,
     snapshot: () => div.querySelector('canvas'),
-    refit: () => { try { rfb.scaleViewport = true; } catch (e) {} },
+    refit: () => {
+      zoomFactor = zoomLevel || 1;
+      try { rfb._updateScale(); } catch (e) {}
+    },
+    toggleFill: () => {
+      fillMode = !fillMode;
+      sess.fill = fillMode;
+      applyView();
+      syncVncFillButton();
+    },
     paste: (text) => { try { rfb.clipboardPasteFrom(text); } catch (e) {} },
     close: () => {
       sess.closed = true;
+      try { vncRO && vncRO.disconnect(); } catch (e) {}
       try { rfb.disconnect(); } catch (e) {}
     },
   };
@@ -1579,7 +1669,24 @@ function startVNCSession(conn, stage) {
     overlay.remove();
     sess.online = true;
     syncConnStatus();
+    applyView(); // 拿到远端分辨率后再定一次缩放
   });
+  // 远端改了分辨率（旋转屏幕等）时重新算缩放
+  rfb.addEventListener('resize', () => { if (!sess.closed) applyView(); });
+
+  // 容器尺寸一变就重算：noVNC 自己的 ResizeObserver 在「期望尺寸」判断上有机会跳过，
+  // 会出现窗口放大后画面不跟着放大、周围一大片空白的情况
+  let vncRO = null;
+  if (window.ResizeObserver) {
+    vncRO = new ResizeObserver(() => {
+      if (sess.closed) return;
+      requestAnimationFrame(() => {
+        if (sess.closed) return;
+        try { rfb._updateScale(); } catch (e) {}
+      });
+    });
+    vncRO.observe(div);
+  }
   rfb.addEventListener('securityfailure', (e) => {
     const reason = (e.detail && e.detail.reason) || '用户名或密码不正确';
     fail('VNC 认证失败：' + reason);
@@ -1907,6 +2014,13 @@ function setZoom(level) {
 function applyZoom() {
   const sess = activeSession();
   if (!sess || !sess.element) return;
+  // VNC 的鼠标坐标是用 noVNC 自己的 scale 换算的，套 CSS transform 会让点击整体偏移，
+  // 所以 VNC 走 refit（在 applyView 里乘上缩放倍数）
+  if (sess.conn && sess.conn.type === 'vnc') {
+    sess.element.style.transform = '';
+    if (sess.refit) sess.refit();
+    return;
+  }
   sess.element.style.transformOrigin = 'center center';
   sess.element.style.transform = zoomLevel === 1 ? '' : `scale(${zoomLevel})`;
 }

@@ -449,6 +449,7 @@ body {
 .session-controls button:disabled { cursor: progress; opacity: .6; }
 .session-controls button.loading { animation: rcm-pulse 1s ease-in-out infinite; }
 .session-controls button.active { background: #2f4a78; border-color: #4f8cff; }
+.session-controls button.on { background: #1f5a3a; border-color: #3ecf7f; color: #b9f5d0; }
 @keyframes rcm-pulse {
   0%, 100% { opacity: .55; }
   50% { opacity: 1; }
