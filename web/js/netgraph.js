@@ -13,6 +13,10 @@
   'use strict';
 
   // 服务家族 → 颜色 + 图标 id（图标是 <defs> 里的 <symbol>）
+  // 中英双语：语言切换后重建文案（面板是动态生成的，不依赖 i18n.js 的静态扫描）
+  const isEn = () => !!(window.I18N && window.I18N.lang === 'en');
+  const T = (zh, en) => (isEn() ? en : zh);
+
   // 端口没有已知服务名时后端会回 port-N，展示成 tcp/N 更直观
   function svcLabel(service, port, proto) {
     if (service && !/^port-\d+$/.test(service)) return `${service}:${port}`;
@@ -20,19 +24,19 @@
   }
 
   const FAMILY = {
-    web:   { color: '#4f8cff', name: '网页',   icon: 'web' },
-    db:    { color: '#ff9f43', name: '数据库', icon: 'db' },
-    cache: { color: '#ff7ac6', name: '缓存',   icon: 'cache' },
-    remote:{ color: '#3ecf7f', name: '远程',   icon: 'remote' },
-    mail:  { color: '#b18cff', name: '邮件',   icon: 'mail' },
-    net:   { color: '#43d9d9', name: '基础网络', icon: 'net' },
-    file:  { color: '#9fadc2', name: '文件',   icon: 'file' },
-    dir:   { color: '#d9c04f', name: '目录',   icon: 'dir' },
-    mq:    { color: '#ff6b6b', name: '消息队列', icon: 'mq' },
-    cloud: { color: '#6fd0ff', name: '容器编排', icon: 'cloud' },
-    proxy: { color: '#8f9bb3', name: '代理',   icon: 'proxy' },
-    api:   { color: '#ffd166', name: '接口',   icon: 'api' },
-    other: { color: '#7c8aa3', name: '其他',   icon: 'other' },
+    web:   { color: '#4f8cff', name: '网页',   en: 'Web',     icon: 'web' },
+    db:    { color: '#ff9f43', name: '数据库', en: 'Database', icon: 'db' },
+    cache: { color: '#ff7ac6', name: '缓存',   en: 'Cache',   icon: 'cache' },
+    remote:{ color: '#3ecf7f', name: '远程',   en: 'Remote',  icon: 'remote' },
+    mail:  { color: '#b18cff', name: '邮件',   en: 'Mail',    icon: 'mail' },
+    net:   { color: '#43d9d9', name: '基础网络', en: 'Network', icon: 'net' },
+    file:  { color: '#9fadc2', name: '文件',   en: 'File',    icon: 'file' },
+    dir:   { color: '#d9c04f', name: '目录',   en: 'Directory', icon: 'dir' },
+    mq:    { color: '#ff6b6b', name: '消息队列', en: 'Message queue', icon: 'mq' },
+    cloud: { color: '#6fd0ff', name: '容器编排', en: 'Containers', icon: 'cloud' },
+    proxy: { color: '#8f9bb3', name: '代理',   en: 'Proxy',   icon: 'proxy' },
+    api:   { color: '#ffd166', name: '接口',   en: 'API',     icon: 'api' },
+    other: { color: '#7c8aa3', name: '其他',   en: 'Other',   icon: 'other' },
   };
 
   const KIND_COLOR = { local: '#3ecf7f', lan: '#5b8def', wan: '#ffab4a' };
@@ -156,7 +160,7 @@
     const body = div('ng-body', panel);
     const loading = div('ng-loading', body);
     loading.id = 'ng-loading';
-    loading.textContent = '正在采集远端连接…';
+    loading.textContent = T('正在采集远端连接…', 'Collecting remote sockets…');
 
     svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('id', 'ng-svg');
@@ -187,6 +191,20 @@
 
     bindViewport();
     bindPanelDrag(head);
+    // 面板是动态插入的，构建完补一次翻译，否则标题等静态文案会停在建面板时的语言
+    if (window.I18N && typeof window.I18N.apply === 'function') window.I18N.apply(panel);
+    // 语言切换后重建面板文案
+    document.addEventListener('i18n:changed', () => {
+      if (!isOpen()) return;
+      const hint = document.getElementById('ng-hint');
+      if (hint) hint.textContent = T('拖动节点 = 手动调整 · 拖背景 = 平移 · 滚轮 = 缩放 · 双击节点 = 聚焦',
+        'Drag a node to move it · drag the background to pan · wheel to zoom · double-click to focus');
+      if (state && state.nodes.length) { renderLegend(); paintFilter(); }
+      const loading = document.getElementById('ng-loading');
+      if (loading && !loading.classList.contains('hidden')) {
+        loading.textContent = T('正在采集远端连接…', 'Collecting remote sockets…');
+      }
+    });
     window.addEventListener('resize', () => {
       if (!isOpen() || !state || !state.nodes.length) return;
       fitView();
@@ -676,19 +694,22 @@
 
   // ===== 提示气泡 =====
   function nodeTip(n) {
-    const rows = [`<b>${n.ip}</b> · ${n.kind === 'local' ? '本机' : n.kind === 'lan' ? '内网' : '外网'}`];
+    const kind = n.kind === 'local' ? T('本机', 'this host') : n.kind === 'lan' ? T('内网', 'LAN') : T('外网', 'WAN');
+    const rows = [`<b>${n.ip}</b> · ${kind}`];
     if (n.listens && n.listens.length) {
       const shown = n.listens.slice(0, 8).map((l) => `${svcLabel(l.service, l.port, l.proto)}/${l.proto}`);
-      const more = n.listens.length > shown.length ? ` … 共 ${n.listens.length} 个` : '';
-      rows.push('监听：' + shown.join('、') + more);
+      const more = n.listens.length > shown.length
+        ? T(` … 共 ${n.listens.length} 个`, ` … ${n.listens.length} total`)
+        : '';
+      rows.push(T('监听：', 'Listening: ') + shown.join(isEn() ? ', ' : '、') + more);
     }
-    if (n.degree) rows.push(`连接端点：${n.degree}`);
+    if (n.degree) rows.push(T(`连接端点：${n.degree}`, `Peers: ${n.degree}`));
     return rows.join('<br>');
   }
   function edgeTip(e) {
     const dir = e.state ? ` · ${e.state}` : '';
-    return `<b>${e.service}:${e.port}</b> (${e.proto}${dir})<br>${e.source} → ${e.target}` +
-      (e.count > 1 ? `<br>合并 ${e.count} 条连接` : '');
+    return `<b>${svcLabel(e.service, e.port, e.proto)}</b> (${e.proto}${dir})<br>${e.source} → ${e.target}` +
+      (e.count > 1 ? T(`<br>合并 ${e.count} 条连接`, `<br>${e.count} connections merged`) : '');
   }
   function showTip(ev, html) {
     const tip = document.getElementById('ng-tip');
@@ -727,7 +748,7 @@
       const chip = document.createElement('button');
       chip.className = 'ng-chip' + (activeFamily === f ? ' on' : '');
       chip.innerHTML = `<svg viewBox="0 0 16 16" width="11" height="11" style="color:${fam.color}">` +
-        `<use href="#ng-ico-${fam.icon}" x="0" y="0" width="16" height="16"></use></svg><span>${fam.name}</span>` +
+        `<use href="#ng-ico-${fam.icon}" x="0" y="0" width="16" height="16"></use></svg><span>${isEn() ? fam.en : fam.name}</span>` +
         `<i>${used.get(f)}</i>`;
       chip.addEventListener('click', () => {
         activeFamily = activeFamily === f ? null : f;
@@ -787,9 +808,10 @@
     if (sub) sub.textContent = state.host || '';
     if (stats) {
       const s = state.stats;
-      const bits = [`${state.nodes.length} 节点`, `${state.edges.length} 连线`];
-      if (s.establishe || s.established) bits.push(`${s.established} 条已建立`);
-      if (s.listens) bits.push(`${s.listens} 个监听`);
+      const bits = [T(`${state.nodes.length} 节点`, `${state.nodes.length} nodes`),
+        T(`${state.edges.length} 连线`, `${state.edges.length} links`)];
+      if (s.established) bits.push(T(`${s.established} 条已建立`, `${s.established} established`));
+      if (s.listens) bits.push(T(`${s.listens} 个监听`, `${s.listens} listening`));
       stats.textContent = bits.join(' · ');
     }
     const loading = document.getElementById('ng-loading');
@@ -797,7 +819,7 @@
     svg.classList.remove('hidden');
 
     if (!state.nodes.length) {
-      showEmpty(state.note || '远端没有可展示的连接');
+      showEmpty(state.note || T('远端没有可展示的连接', 'No connections to show'));
       return;
     }
     altClear();
@@ -853,7 +875,7 @@
     if (!panel) return;
     const loading = document.getElementById('ng-loading');
     const stats = document.getElementById('ng-stats');
-    if (loading) { loading.classList.remove('hidden'); loading.textContent = '正在采集远端连接…'; }
+    if (loading) { loading.classList.remove('hidden'); loading.textContent = T('正在采集远端连接…', 'Collecting remote sockets…'); }
     svg.classList.add('hidden');
     altClear();
 
