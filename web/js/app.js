@@ -70,6 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (window.RCMNetgraph) window.RCMNetgraph.open(s.conn.id, s.conn.name);
   });
+  document.getElementById('btn-chat').addEventListener('click', openServerChat);
   document.getElementById('btn-history').addEventListener('click', toggleHistoryPanel);
   document.getElementById('history-close').addEventListener('click', hideHistoryPanel);
   document.getElementById('history-list').addEventListener('click', onHistoryListClick);
@@ -723,6 +724,70 @@ function reconnectActiveSession() {
   sess.reconnect();
 }
 
+// ====== 服务器聊天 ======
+// 频道规则：SSH 优先用服务器的网卡 MAC（同一台机器的人自动进同一个房间），
+// 拿不到 MAC、或本来就是 VNC / RDP / Telnet 时退回 ip:port，保证任何时候都进得去。
+const CHAT_BASE = 'https://chat.51pwn.com/';
+const chatChannels = new Map(); // 连接 id → 频道
+
+function chatBase() {
+  try {
+    const v = localStorage.getItem('rcm.chat.base');
+    if (v && /^https?:\/\//.test(v)) return v;
+  } catch (e) {}
+  return CHAT_BASE;
+}
+
+function chatURL(channel) {
+  const base = chatBase();
+  const sep = base.includes('?') ? '&' : '?';
+  // MAC 里的冒号在 query 里合法，保留原样更好读，也避免对方页面按字符串比对时对不上
+  const id = encodeURIComponent(channel).replace(/%3A/gi, ':');
+  return `${base}${sep}cnId=${id}&atRd=true&stChat=1`;
+}
+
+async function resolveChatChannel(conn) {
+  if (chatChannels.has(conn.id)) return chatChannels.get(conn.id);
+  let channel = `${conn.host}:${conn.port}`;
+  if (conn.type === 'ssh') {
+    try {
+      const res = await fetch(`/api/connections/${encodeURIComponent(conn.id)}/chat`, { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        if (d && d.channel) channel = d.channel;
+      }
+    } catch (e) {}
+  }
+  chatChannels.set(conn.id, channel);
+  return channel;
+}
+
+// 菜单栏 💬：在新窗口打开聊天，同一条连接复用同一个窗口
+async function openServerChat() {
+  const sess = activeSession();
+  if (!sess || !sess.conn) return;
+  const conn = sess.conn;
+  const btn = document.getElementById('btn-chat');
+  if (btn.dataset.busy === '1') return;
+  // 先占位再等接口：弹窗必须在点击手势里创建，否则会被浏览器拦掉
+  const win = window.open('', `rcm-chat-${conn.id}`);
+  if (!win) {
+    snipToast(I18N.lang === 'en' ? 'Popup blocked: allow popups for this site' : '弹窗被拦截：请允许本站弹出窗口');
+    return;
+  }
+  btn.dataset.busy = '1';
+  let channel;
+  try {
+    channel = await resolveChatChannel(conn);
+  } finally {
+    btn.dataset.busy = '';
+  }
+  if (win.closed) return;
+  win.location.href = chatURL(channel);
+  btn.title = (I18N.lang === 'en' ? 'Server chat · channel ' : '服务器聊天 · 频道 ') + channel;
+  snipToast((I18N.lang === 'en' ? 'Chat channel: ' : '聊天频道：') + channel);
+}
+
 function showViewer(sess) {
   document.getElementById('session-title').textContent =
     `${sess.conn.name} (${sess.conn.type.toUpperCase()})`;
@@ -736,6 +801,8 @@ function showViewer(sess) {
   document.getElementById('btn-snippets').classList.toggle('hidden', type !== 'ssh');
   document.getElementById('btn-vnc-fill').classList.toggle('hidden', type !== 'vnc');
   document.getElementById('btn-netgraph').classList.toggle('hidden', type !== 'ssh');
+  // 聊天对所有会话类型开放：SSH 用服务器 MAC 当频道，其余退回 ip:port
+  document.getElementById('btn-chat').classList.toggle('hidden', false);
   // 网络拓扑面板只属于 SSH 会话，切走/最小化时收回
   if (type !== 'ssh' && window.RCMNetgraph && window.RCMNetgraph.isOpen()) window.RCMNetgraph.close();
   syncVncFillButton();

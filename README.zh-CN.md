@@ -68,6 +68,7 @@ docker run -d --name remote-connect-manager \
 - **终端自适应**：用 `ResizeObserver` 监听会话容器，浏览器窗口缩放、全屏切换、布局变化时自动重排并同步 PTY 行列数，不会出现内容溢出或留白。
 - **系统剪贴板粘贴**：在会话里直接按 `Cmd+V`（macOS）/ `Ctrl+V`（Windows、Linux）即可粘贴，无需右键菜单；终端用 bracketed paste，`vim` 等全屏程序也不会错位。
 - **终端复制**：用鼠标选中文本后按 `Cmd+C`（macOS）/ `Ctrl+Shift+C`（Windows、Linux）即可写入系统剪贴板；`Ctrl+C` 仍保留为发送 SIGINT。canvas 渲染的选区不是 DOM 选区，浏览器原生复制无法直接取到，所以由前端接管。VNC / RDP / Telnet 没有可选中的文本层，需要在远端桌面里复制，文本经剪贴板通道自动写回本地。
+- **服务器聊天（会话工具栏 `💬`）**：在新窗口打开聊天，频道取**服务器网卡的 MAC 地址**（只读采集，优先默认路由那块网卡，跳过 docker/veth/tun 等虚拟网卡），同一台机器的人不用先约定房间名就会进同一个房间；读不到 MAC，或本来就是 VNC / RDP / Telnet 时，频道退回 `ip:port`。每条连接复用同一个窗口，当前频道会提示出来，也写在按钮的悬停说明里。
 
 ### 连接状态与重连
 

@@ -67,6 +67,7 @@ When you maintain a handful of Kali / Linux / Windows machines, configuration en
 - **Terminal auto-fit**: a `ResizeObserver` watches the session container, so browser resizing, fullscreen toggling and layout changes automatically re-layout and sync the PTY size — no overflow, no blank areas.
 - **System clipboard paste**: just press `Cmd+V` (macOS) / `Ctrl+V` (Windows, Linux) inside the session — no context menu. The terminal uses bracketed paste, so full-screen programs like `vim` stay aligned.
 - **Terminal copy**: select text with the mouse and press `Cmd+C` (macOS) / `Ctrl+Shift+C` (Windows, Linux) to write it to the system clipboard; `Ctrl+C` still sends SIGINT. Canvas-rendered selection is not a DOM selection, so the browser's native copy cannot grab it — the frontend handles it. VNC / RDP / Telnet have no selectable text layer; copy inside the remote desktop and the text is written back to the local clipboard through the clipboard channel.
+- **Server chat (`💬` in the session toolbar)**: opens the chat in a new window whose channel is the **server's NIC MAC address** (read-only lookup, default-route interface preferred, docker/veth/tun skipped), so anyone connected to the same machine lands in the same room without agreeing on a name first; when the MAC cannot be read — or the session is VNC / RDP / Telnet — the channel falls back to `ip:port`. Reuse of the same window per connection; the channel is shown in a toast and in the button tooltip.
 
 ### Connection status and reconnect
 

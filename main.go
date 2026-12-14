@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"remote-connect-manager/internal/chat"
 	"remote-connect-manager/internal/config"
 	"remote-connect-manager/internal/keys"
 	"remote-connect-manager/internal/netcat"
@@ -137,6 +138,8 @@ func main() {
 		api.GET("/ssh/:id/cwd", ssh.Cwd)
 		// 网络拓扑：连上服务器后采集实时连接，前端画成可拖动的拓扑图
 		api.GET("/ssh/:id/netgraph", netgraph.Handle)
+		// 聊天频道：优先服务器 MAC，退回 ip:port
+		api.GET("/connections/:id/chat", chat.Handle)
 
 		// SSH 本地端口转发
 		api.GET("/tunnels", tunnel.List)
