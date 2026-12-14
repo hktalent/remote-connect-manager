@@ -15,6 +15,7 @@ COPY web ./web
 COPY payloads ./payloads
 COPY README.md ./
 COPY README.zh-CN.md ./
+COPY img ./img
 # 产物缺失时直接失败并给出修复命令，而不是打出一个抽屉是空白的镜像
 RUN if [ ! -f web/hktdist/index.html ]; then \
       echo "web/hktdist 缺失：先执行 ./up.sh --hkt（需要 node/npm），或恢复 git 里的产物" >&2; \
