@@ -282,6 +282,22 @@ A per-browser library of named snippets: give a name and a block of text, click 
 - **Variables**: `${host}`, `${user}`, `${name}`, `${port}` are replaced with the current connection's values at paste time.
 - **Storage**: `localStorage` (`rcm.snippets.v1`), shared by all connections in this browser — nothing is sent to the server.
 
+### Network map (🕸 in the SSH session toolbar)
+
+Click `🕸` in an SSH session and the app samples that host's live connections (`hostname`, `ip`, `ss`/`netstat`; read-only, nothing installed on the remote) and draws them as an SVG topology: **nodes are IP addresses, lines are established connections labelled `service:port`**, so you can see at a glance what the box is talking to and over which service.
+
+![Network map panel](img/netgraph-panel.jpg)
+
+- **Local addresses are green** and carry their listening-port count (`192.0.2.10 | ⊙11`); peer hosts are coloured by service family, and a dashed stub marks a local address with no established connection.
+- **Every service family has its own icon** — ssh, http/https, mysql, oracle, redis, kafka, smb/nfs, dns, mail — with a legend strip under the header showing how many links of each family are in play.
+- **Merged links show a count**: several connections to the same peer and port render as one line with `×N` in the same pill instead of N overlapping lines.
+
+![Network map with many services](img/netgraph-services.jpg)
+
+- **Labels follow the line**: the `service:port` text sits on its curve and rotates with the tangent, so it reads along the link instead of floating beside it; when several links join the same pair of hosts, each label is nudged a few pixels onto its own curve so pills never stack, and when a line would cut through an unrelated node its curvature is increased to route around it.
+- **Interactive**: drag nodes to re-arrange (auto layout on open), drag the background to pan, wheel to zoom, double-click a node to focus, `⟲` to re-fit, `↻` to re-collect.
+- **Same rules as everything else**: only the SSH session you already have is used, the collection is read-only, and the result stays in the browser.
+
 ### Hack-Tools drawer
 
 The left edge carries a drawer with [Hack-Tools](https://github.com/LasCC/Hack-Tools) (bundled from `hktdist`, served at `/hktdist/`), handy for copying payloads and one-liners while working in a session.
