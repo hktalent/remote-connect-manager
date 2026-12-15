@@ -1318,6 +1318,41 @@ body {
   white-space: pre-wrap; word-break: break-all;
 }
 .rsh-msg.err { border-color: #5b2a2c; background: #241517; color: #ffb4ae; }
+/* 面板 tabs：标题常驻，切换「隧道与本机监听 / 远程一键回连」 */
+.rsh-modal .modal-header { position: relative; }
+.rsh-tabs {
+  position: sticky; top: 0; z-index: 3;
+  display: flex; gap: 6px; margin: -4px 0 12px;
+  padding: 6px 0 0; background: #0f131a;
+  border-bottom: 1px solid #2a3040;
+}
+.rsh-tab {
+  background: transparent; border: none; border-bottom: 2px solid transparent;
+  color: #8b97a8; padding: 8px 14px; font-size: 13px; cursor: pointer;
+}
+.rsh-tab:hover { color: #cbd5e1; }
+.rsh-tab.active { color: #e6e6e6; border-bottom-color: #4b8bf5; }
+.rsh-pane.hidden { display: none; }
+/* 标题中央的浮动状态提示：限宽、可关闭、自动消失 */
+.rsh-toasts {
+  position: absolute; left: 50%; top: 6px; transform: translateX(-50%);
+  width: min(560px, 58%); display: flex; flex-direction: column; gap: 6px;
+  pointer-events: none; z-index: 6;
+}
+.rsh-toast {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 8px; font-size: 12.5px;
+  border: 1px solid #2f5c3d; background: rgba(18, 33, 26, 0.96); color: #9ce0b3;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.rsh-toast.err { border-color: #5b2a2c; background: rgba(36, 21, 23, 0.96); color: #ffb4ae; }
+.rsh-toast span { flex: 1; white-space: pre-wrap; word-break: break-all; }
+.rsh-toast-close {
+  background: transparent; border: none; color: inherit;
+  font-size: 15px; line-height: 1; cursor: pointer; opacity: 0.7;
+}
+.rsh-toast-close:hover { opacity: 1; }
 .rsh-guide {
   border: 1px solid #2a3040; border-radius: 10px;
   padding: 10px 14px; background: #131822;

@@ -4070,12 +4070,24 @@ const rshEncoder = new TextEncoder();
 try { rshAutoOpen = localStorage.getItem('rcm.rshAutoOpen') !== '0'; } catch (e) {}
 
 function rshMsg(text, isErr) {
-  const box = document.getElementById('rsh-msg');
+  const box = document.getElementById('rsh-toasts');
   if (!box) return;
-  if (!text) { box.classList.add('hidden'); box.textContent = ''; return; }
-  box.textContent = text;
-  box.classList.toggle('err', !!isErr);
-  box.classList.remove('hidden');
+  if (!text) { box.innerHTML = ''; return; }
+  const el = document.createElement('div');
+  el.className = 'rsh-toast' + (isErr ? ' err' : '');
+  const span = document.createElement('span');
+  span.textContent = text;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'rsh-toast-close';
+  btn.textContent = '×';
+  const remove = () => { if (el.parentNode) el.parentNode.removeChild(el); };
+  btn.addEventListener('click', remove);
+  el.appendChild(span);
+  el.appendChild(btn);
+  box.appendChild(el);
+  while (box.children.length > 3) box.removeChild(box.firstChild);
+  setTimeout(remove, isErr ? 9000 : 4200);
 }
 
 function openRshModal() {
@@ -4622,6 +4634,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const envSave = document.getElementById('rsh-env-save');
   if (envSave) envSave.addEventListener('click', () => saveRshConfig(false));
 
+  document.querySelectorAll('.rsh-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.rsh-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      const name = btn.dataset.rshTab;
+      const tunnel = document.getElementById('rsh-pane-tunnel');
+      const remote = document.getElementById('rsh-pane-remote');
+      if (tunnel) tunnel.classList.toggle('hidden', name !== 'tunnel');
+      if (remote) remote.classList.toggle('hidden', name !== 'remote');
+    });
+  });
   const remoteCmd = document.getElementById('rsh-remote-cmd');
   if (remoteCmd) remoteCmd.textContent = 'curl -fsSL ' + location.origin + '/rsh-agent.sh | sh';
   const listenStart = document.getElementById('rsh-listen-start');

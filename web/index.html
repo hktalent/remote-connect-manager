@@ -467,10 +467,14 @@
         <button id="rsh-refresh" class="btn-secondary" data-i18n="rsh.refresh">刷新</button>
         <button class="close-btn" onclick="closeRshModal()">&times;</button>
       </div>
+      <div id="rsh-toasts" class="rsh-toasts"></div>
     </div>
     <div class="modal-body rsh-body">
-      <div id="rsh-msg" class="rsh-msg hidden"></div>
-
+      <div class="rsh-tabs">
+        <button type="button" class="rsh-tab active" data-rsh-tab="tunnel" data-i18n="rsh.card.tunnel">隧道与本机监听</button>
+        <button type="button" class="rsh-tab" data-rsh-tab="remote" data-i18n="rsh.remote.title">远程一键回连（任意机器）</button>
+      </div>
+      <div id="rsh-pane-tunnel" class="rsh-pane">
       <div class="rsh-grid">
         <section class="rsh-card">
           <h3 data-i18n="rsh.card.tunnel">隧道与本机监听</h3>
@@ -528,9 +532,10 @@
           <p class="rsh-note" data-i18n="rsh.note.github">依赖 gh CLI（先 gh auth login）：建仓、写工作流、创建 tag 全部走 gh api，不依赖本地 git。本程序跑在容器里时，把上方「执行位置」设为 docker exec 外部容器，就会借用那个容器里的 gh 与登录状态。仓库只包含工作流与 pty 回连脚本，不含任何令牌。若域名启用了 Cloudflare Access，在仓库 Secrets 里配置 CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET，工作流会自动使用。</p>
         </section>
       </div>
+      </div>
 
+      <div id="rsh-pane-remote" class="rsh-pane hidden">
       <section class="rsh-card">
-        <h3 data-i18n="rsh.remote.title">远程一键回连（任意机器）</h3>
         <div class="rsh-actions">
           <button id="rsh-listen-start" class="btn-primary" data-i18n="rsh.remote.start">启动监听</button>
         </div>
@@ -539,6 +544,7 @@
         <p class="rsh-note" data-i18n="rsh.remote.vars">可覆盖：RSH_HOST（默认 rsh.51pwn.com）、RSH_PORT（本地临时端口）、CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET（域名启用 Cloudflare Access 时必填）。依赖 cloudflared（缺失自动下载）与 python3 或 socat。</p>
         <p class="rsh-note" data-i18n="rsh.remote.multi">支持多台机器、多条回连同时在线（上限 120 条），每条回连自动弹出独立网页终端，互不干扰。</p>
       </section>
+      </div>
 
       <section class="rsh-card">
         <div class="rsh-sessions-head">
