@@ -1375,6 +1375,11 @@ function startSSHSession(conn, stage, restoreCwd) {
     try { term.loadAddon(new CanvasAddon.CanvasAddon()); } catch (e) {}
   }
   term.open(termDiv);
+  // SSH 终端右上角：一键清理痕迹（可在线编辑后推送执行）
+  attachCleanBtn(termDiv, () => {
+    const s = typeof activeSession === 'function' ? activeSession() : null;
+    return s ? { sess: s } : null;
+  });
 
   // canvas 渲染的选区不是 DOM 选区，浏览器原生 Cmd+C 拷不到；
   // macOS 用 Cmd+C，Windows/Linux 用 Ctrl+Shift+C（Ctrl+C 必须留给 SIGINT）
@@ -3795,6 +3800,9 @@ function openNcTerminal(sessionId, opts) {
 
   const win = { el, term, fit, ws, ended: false, id: sessionId };
   ncWindows.set(sessionId, win);
+  attachCleanBtn(el.querySelector('.nc-win-body'), () => (
+    ws.readyState === WebSocket.OPEN ? { ws } : null
+  ));
 
   // 只有「新会话」才给焦点，避免批量回连时抢焦点
   ws.onopen = () => {
@@ -4462,6 +4470,9 @@ function openRshTerminal(sessionId, opts) {
 
   const win = { el, term, fit, ws, ended: false, id: sessionId, lastCols: term.cols, lastRows: term.rows };
   rshWindows.set(sessionId, win);
+  attachCleanBtn(body, () => (
+    ws.readyState === WebSocket.OPEN ? { ws } : null
+  ));
 
   const pushSize = (force) => {
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -4712,6 +4723,112 @@ document.addEventListener('DOMContentLoaded', () => {
 let scriptCache = [];
 let scriptSelectedId = null;
 let scriptRunning = false;
+
+// ====== 一键清理登录痕迹：终端悬浮按钮 + 在线编辑 + 推送执行 ======
+const CLEAN_SCRIPT_ID = 'clean-traces';
+let pushScriptTarget = null;
+
+// 在任意终端容器右上角挂一个「清理痕迹」按钮
+function attachCleanBtn(container, getTarget) {
+  if (!container || container.querySelector('.term-clean-btn')) return;
+  try { container.style.position = 'relative'; } catch (e) {}
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'term-clean-btn';
+  btn.textContent = '清理痕迹';
+  btn.title = '一键推送「清理登录痕迹」脚本（可在线编辑后执行）';
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const t = getTarget();
+    if (!t) { alert('当前终端已断开，请重新打开终端后再试'); return; }
+    openPushScript(t);
+  });
+  container.appendChild(btn);
+}
+
+async function openPushScript(target) {
+  pushScriptTarget = target;
+  document.getElementById('push-script-modal').classList.remove('hidden');
+  const ta = document.getElementById('push-script-body');
+  const msg = document.getElementById('push-script-msg');
+  msg.textContent = '加载中…';
+  try {
+    const r = await fetch('/api/scripts/' + CLEAN_SCRIPT_ID);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    ta.value = (d.script && d.script.body) || '';
+    msg.textContent = '可在线修改后点「推送执行」；「保存修改」会把当前内容保存到该帐号的脚本中心。';
+  } catch (e) {
+    msg.textContent = '加载失败：' + e.message;
+  }
+}
+
+function closePushScript() {
+  document.getElementById('push-script-modal').classList.add('hidden');
+}
+
+// 脚本内容用 base64 分块写入远端临时文件再执行，避免长命令被 tty 行缓冲截断
+function buildPushCommand(body) {
+  const b64 = btoa(unescape(encodeURIComponent(body)));
+  const chunk = 3000;
+  const file = '/tmp/.rcm_clean_' + Math.random().toString(36).slice(2, 8);
+  const lines = [];
+  for (let i = 0; i < b64.length; i += chunk) {
+    const op = i === 0 ? '>' : '>>';
+    lines.push("printf '%s' '" + b64.slice(i, i + chunk) + "' " + op + ' ' + file);
+  }
+  lines.push('base64 -d ' + file + ' | sh; rm -f ' + file);
+  return lines.join('\n') + '\n';
+}
+
+function sendToTarget(t, data) {
+  if (!t) return false;
+  if (t.ws && t.ws.readyState === WebSocket.OPEN) { t.ws.send(data); return true; }
+  if (t.sess) {
+    if (typeof t.sess.paste === 'function') { t.sess.paste(data); return true; }
+    if (typeof t.sess.sendInput === 'function') { t.sess.sendInput(data); return true; }
+  }
+  return false;
+}
+
+function runPushScript() {
+  const ta = document.getElementById('push-script-body');
+  const msg = document.getElementById('push-script-msg');
+  const body = ta.value || '';
+  if (!body.trim()) { msg.textContent = '脚本为空'; return; }
+  if (!sendToTarget(pushScriptTarget, buildPushCommand(body))) {
+    msg.textContent = '当前终端已断开，请重新打开终端后再试';
+    return;
+  }
+  msg.textContent = '已推送到当前终端执行';
+  setTimeout(closePushScript, 700);
+}
+
+async function savePushScript() {
+  const ta = document.getElementById('push-script-body');
+  const msg = document.getElementById('push-script-msg');
+  try {
+    const r0 = await fetch('/api/scripts/' + CLEAN_SCRIPT_ID);
+    const d0 = await r0.json();
+    const s = d0.script || {};
+    const r = await fetch('/api/scripts/' + CLEAN_SCRIPT_ID, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: s.name || '清理登录痕迹',
+        shell: s.shell || 'sh',
+        timeout: s.timeout || 60,
+        description: s.description || '',
+        body: ta.value,
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    msg.textContent = '已保存到脚本中心';
+  } catch (e) {
+    msg.textContent = '保存失败：' + e.message;
+  }
+}
 
 function openScriptsModal() {
   document.getElementById('scripts-modal').classList.remove('hidden');
