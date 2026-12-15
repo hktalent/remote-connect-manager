@@ -608,25 +608,6 @@ nc 127.0.0.1 4433</pre>
 </div>
 
 <!-- 应急排查脚本中心 -->
-<div id="push-script-modal" class="modal hidden">
-  <div class="modal-content" style="max-width:860px">
-    <div class="modal-header">
-      <h2>清理登录痕迹（可编辑后推送执行）</h2>
-      <button class="close-btn" onclick="closePushScript()">&times;</button>
-    </div>
-    <div class="modal-body">
-      <p class="hint">仅用于你拥有明确授权的系统。脚本会以 base64 单行命令推送到当前终端并立即执行；非 root 只清当前用户痕迹，系统日志 / journald / audit 需要 root。</p>
-      <textarea id="push-script-body" class="rsh-env" rows="18" spellcheck="false"></textarea>
-      <p id="push-script-msg" class="hint"></p>
-    </div>
-    <div class="modal-footer">
-      <button class="btn-secondary" onclick="savePushScript()">保存修改</button>
-      <button class="btn-primary" onclick="runPushScript()">推送执行</button>
-      <button class="btn-secondary" onclick="closePushScript()">关闭</button>
-    </div>
-  </div>
-</div>
-
 <div id="scripts-modal" class="modal hidden">
   <div class="modal-content scripts-modal">
     <div class="modal-header">

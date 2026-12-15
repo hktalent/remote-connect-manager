@@ -4729,7 +4729,6 @@ let scriptRunning = false;
 
 // ====== 一键清理登录痕迹：终端悬浮按钮 + 在线编辑 + 推送执行 ======
 const CLEAN_SCRIPT_ID = 'clean-traces';
-let pushScriptTarget = null;
 
 // 在任意终端容器右上角挂一个「清理痕迹」按钮
 function attachCleanBtn(container, getTarget, opts) {
@@ -4746,7 +4745,7 @@ function attachCleanBtn(container, getTarget, opts) {
       e.stopPropagation();
       const t = getTarget();
       if (!t) { alert('当前终端已断开，请重新打开终端后再试'); return; }
-      openPushScript(t);
+      cleanNow(t);
     });
     container.appendChild(hb);
     return;
@@ -4763,33 +4762,29 @@ function attachCleanBtn(container, getTarget, opts) {
     e.stopPropagation();
     const t = getTarget();
     if (!t) { alert('当前终端已断开，请重新打开终端后再试'); return; }
-    openPushScript(t);
+    cleanNow(t);
   });
   container.appendChild(btn);
 }
 
-async function openPushScript(target) {
-  pushScriptTarget = target;
-  const mod = document.getElementById('push-script-modal');
-  // 浮动终端窗口的 z-index 从 4100 递增，弹窗必须压在所有窗口之上
-  mod.style.zIndex = String(++ncZ + 100);
-  mod.classList.remove('hidden');
-  const ta = document.getElementById('push-script-body');
-  const msg = document.getElementById('push-script-msg');
-  msg.textContent = '加载中…';
+// 点「清理」直接取脚本并推送到该窗口执行；脚本内容统一在「脚本中心」里编辑
+async function cleanNow(target) {
+  if (!target) { alert('当前终端已断开，请重新打开终端后再试'); return; }
+  let body = '';
   try {
     const r = await fetch('/api/scripts/' + CLEAN_SCRIPT_ID);
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-    ta.value = (d.script && d.script.body) || '';
-    msg.textContent = '可在线修改后点「推送执行」；「保存修改」会把当前内容保存到该帐号的脚本中心。';
+    body = (d.script && d.script.body) || '';
   } catch (e) {
-    msg.textContent = '加载失败：' + e.message;
+    alert('获取清理脚本失败：' + e.message);
+    return;
   }
-}
-
-function closePushScript() {
-  document.getElementById('push-script-modal').classList.add('hidden');
+  if (!body.trim()) { alert('清理脚本为空，请在「脚本中心」里编辑后重试'); return; }
+  if (!sendToTarget(target, buildPushCommand(body))) {
+    alert('当前终端已断开，请重新打开终端后再试');
+    return;
+  }
 }
 
 // 脚本内容用 base64 分块写入远端临时文件再执行，避免长命令被 tty 行缓冲截断
@@ -4814,45 +4809,6 @@ function sendToTarget(t, data) {
     if (typeof t.sess.sendInput === 'function') { t.sess.sendInput(data); return true; }
   }
   return false;
-}
-
-function runPushScript() {
-  const ta = document.getElementById('push-script-body');
-  const msg = document.getElementById('push-script-msg');
-  const body = ta.value || '';
-  if (!body.trim()) { msg.textContent = '脚本为空'; return; }
-  if (!sendToTarget(pushScriptTarget, buildPushCommand(body))) {
-    msg.textContent = '当前终端已断开，请重新打开终端后再试';
-    return;
-  }
-  msg.textContent = '已推送到当前终端执行';
-  setTimeout(closePushScript, 700);
-}
-
-async function savePushScript() {
-  const ta = document.getElementById('push-script-body');
-  const msg = document.getElementById('push-script-msg');
-  try {
-    const r0 = await fetch('/api/scripts/' + CLEAN_SCRIPT_ID);
-    const d0 = await r0.json();
-    const s = d0.script || {};
-    const r = await fetch('/api/scripts/' + CLEAN_SCRIPT_ID, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: s.name || '清理登录痕迹',
-        shell: s.shell || 'sh',
-        timeout: s.timeout || 60,
-        description: s.description || '',
-        body: ta.value,
-      }),
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-    msg.textContent = '已保存到脚本中心';
-  } catch (e) {
-    msg.textContent = '保存失败：' + e.message;
-  }
 }
 
 function openScriptsModal() {
