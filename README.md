@@ -290,6 +290,23 @@ Map a public hostname (default `rsh.51pwn.com`) to a local listening port throug
 
 **GitHub side**: fill in the account / repo (leave blank for a random name) and click “One-click start & connect”. The workflow installs cloudflared, dials back through the tunnel and runs the pty agent; multiple runners produce multiple isolated web terminals.
 
+**Reverse shell from any host (no GitHub needed)**: click “Start listening” in the “One-command reverse shell” block, then on the target host run:
+
+```bash
+# default (rsh.51pwn.com)
+curl -fsSL https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/scripts/rsh-agent.sh | sh
+
+# custom hostname / local temp port: keep the env vars on the right side of the pipe
+curl -fsSL https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/scripts/rsh-agent.sh \
+  | RSH_HOST=rsh.51pwn.com RSH_PORT=24433 sh
+
+# when the hostname is behind Cloudflare Access
+curl -fsSL https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/scripts/rsh-agent.sh \
+  | CF_ACCESS_CLIENT_ID=<id> CF_ACCESS_CLIENT_SECRET=<secret> sh
+```
+
+The script maps the tunnel to a local temp port with `cloudflared access tcp`, runs `sh -li` on a pty (TERM, colors and terminal size match SSH) and cleans up cloudflared on exit. cloudflared is downloaded when missing; when the pty module is unavailable (slim python) it falls back to `socat`. Many hosts and up to 120 concurrent reverse shells are supported, each with its own web terminal.
+
 **Temporary repo cleanup**: tick “delete the temporary repo after all web terminals are closed” and the last terminal closing triggers a GitHub API call that deletes that temporary project — only repos created by this feature and recorded as such are touched, never your other repos. The temporary repo only contains `.github/workflows/*` and the pty agent script, with no tokens, certificates or tunnel credentials.
 
 > The reverse-shell endpoint has no extra authentication — protect the hostname with a Cloudflare Access service token or source restrictions. The public repo only contains the workflow and the pty script; delete it and stop the listener when done.

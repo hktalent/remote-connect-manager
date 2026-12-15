@@ -291,6 +291,23 @@ bash -c 'bash -i >& /dev/tcp/<服务端IP>/8888 0>&1'
 
 **GitHub 侧**：面板里填账号 / 仓库（留空自动随机）后点「一键启动并回连」，工作流会自动安装 cloudflared、经隧道回连；多个 runner 同时运行会得到多个互不干扰的网页终端。
 
+**从任意机器回连（不需要 GitHub）**：面板「远程一键回连」区块点「启动监听」，然后在目标机器上执行：
+
+```bash
+# 默认（rsh.51pwn.com）
+curl -fsSL https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/scripts/rsh-agent.sh | sh
+
+# 自定义域名 / 本地临时端口：环境变量要写在管道右侧，传给 sh
+curl -fsSL https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/scripts/rsh-agent.sh \
+  | RSH_HOST=rsh.51pwn.com RSH_PORT=24433 sh
+
+# 域名启用了 Cloudflare Access 时
+curl -fsSL https://raw.githubusercontent.com/hktalent/remote-connect-manager/main/scripts/rsh-agent.sh \
+  | CF_ACCESS_CLIENT_ID=<id> CF_ACCESS_CLIENT_SECRET=<secret> sh
+```
+
+脚本做三件事：用 `cloudflared access tcp --hostname <域名> --url 127.0.0.1:<端口>` 把隧道映射到本地临时端口 → 用 pty 起 `sh -li`（TERM / 色彩 / 行列与 SSH 一致）→ 断线退出时清理 cloudflared。缺少 cloudflared 时自动下载，缺少 pty 支持（精简 python）时自动退回 `socat`。多台机器、多条回连可同时在线（上限 120），每条自动弹出独立网页终端。
+
 **临时仓库自动清理**：勾选「关闭全部网页终端后自动删除临时仓库」后，最后一个网页终端关闭时会调用 GitHub API 删除这个临时项目——只删除本功能创建、并记录了来源的仓库，不会碰你其它仓库。临时仓库只包含 `.github/workflows/*` 与 pty 回连脚本，不含任何令牌、证书或 tunnel 凭据。
 
 > 回连入口没有额外鉴权，请给该域名配置 Cloudflare Access 服务令牌或限制来源；公开仓库里只有工作流与 pty 脚本，用完请删除仓库并停止监听。
