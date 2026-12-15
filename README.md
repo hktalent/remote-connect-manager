@@ -300,11 +300,25 @@ peer: cloudflared access tcp  +  bash -li / sh -li on a pty
 
 **One-click trace cleanup**: the “Clean” button (top-right of SSH terminals, title bar of Netcat / reverse-shell windows) pushes the `clean-traces` script from the Scripts Center to that terminal — base64 chunks into a remote temp file, executed, then deleted. Edit it once in the Scripts Center and every terminal uses the new version; it covers shell/tool history, `wtmp`/`btmp`/`lastlog`, distro log paths, journald and audit, and only touches the current user when not root.
 
-**Prerequisites**
+**Requirements (all of them)**
 
-- Cloudflare: a named tunnel plus a TCP ingress for the hostname pointing at this service on 4433 (and an HTTP hostname such as `r18.51pwn.com` serving the agent script), see “Local cloudflared setup” below;
-- GitHub (one-click mode only): `gh` logged in with `repo`, `workflow` and `delete_repo` scopes;
-- This service: listening port matching the ingress; in Docker mount `/var/run/docker.sock` and set “Where gh / cloudflared run” to `docker exec in another container` to borrow gh / cloudflared from a host container.
+| Requirement | Purpose | Default / how |
+| --- | --- | --- |
+| Cloudflare account + one named tunnel | Carries public traffic back to this service; needs a tunnel token or credentials JSON (never stored by this app) | `cloudflared tunnel create <name>` |
+| TCP hostname for shells | Dedicated subdomain for reverse shells | `rsh.51pwn.com`, ingress `tcp://host.docker.internal:4433` |
+| HTTP hostname for the script | Serves the one-command agent script on every path | `r18.51pwn.com`, ingress `http://host.docker.internal:8088` |
+| DNS records for both | Both must point at the tunnel (a proxied CNAME to `<tunnel-id>.cfargotunnel.com` on Cloudflare) | `cloudflared tunnel route dns <tunnel> <host>` |
+| Docker (container deployments) | Publish `4433` (shells) and `8088` (web + script); mount `/var/run/docker.sock`; add `extra_hosts: host.docker.internal:host-gateway` | see `docker-compose.yml` |
+| GitHub CLI (one-click mode only) | Create repo, write workflow, push tag, delete repo | `gh auth login` with `repo`, `workflow`, `delete_repo` |
+| Target host | Runs the agent script | `curl` + `sh` plus `python3` (with pty) or `socat`; cloudflared is downloaded when missing |
+
+**Not required**: public IP, router port forwarding, inbound firewall rules.
+
+Notes:
+
+- In Docker the image ships neither gh nor cloudflared: mount `/var/run/docker.sock` and set “Where gh / cloudflared run” to `docker exec in another container`, pointing at a container that has both installed and `gh auth login` done. In that case the tunnel origin must use `host.docker.internal`, not `127.0.0.1`.
+- The listening port (default 4433) must match the rsh hostname ingress; if you change it, update the ingress and restart cloudflared.
+- When the hostname is behind Cloudflare Access, pass `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` to the agent script, or store them as repository secrets for the workflow.
 
 > ⚠️ This is equivalent to handing a machine shell to a browser. Use it only on hosts you are explicitly authorised to access, and protect the hostname with a Cloudflare Access service token or an origin restriction.
 
@@ -324,8 +338,22 @@ peer: cloudflared access tcp  +  bash -li / sh -li on a pty
    ```
 
    When cloudflared runs in Docker, use `tcp://host.docker.internal:4433` and make sure the host port is reachable.
-3. Self-test: `cloudflared access tcp --hostname rsh.51pwn.com --url 127.0.0.1:4433`, then `nc 127.0.0.1 4433` in another terminal.
-4. For a quick throwaway test, `cloudflared tunnel --url tcp://127.0.0.1:4433` also works; put the printed hostname back into the panel (quick tunnels are random and not guaranteed stable).
+3. **Script hostname (a second, HTTP ingress)**: `r18.51pwn.com` serves the agent script on every path; its DNS must point at the same tunnel:
+
+   ```bash
+   cloudflared tunnel route dns <tunnel> r18.51pwn.com
+   ```
+
+   ```yaml
+   - hostname: r18.51pwn.com
+     service: http://host.docker.internal:8088
+     originRequest:
+       httpHostHeader: r18.51pwn.com
+   ```
+
+   Both hostnames should be proxied CNAMEs to `<tunnel-id>.cfargotunnel.com`; restart cloudflared after editing `config.yml`.
+4. Self-test: `cloudflared access tcp --hostname rsh.51pwn.com --url 127.0.0.1:4433`, then `nc 127.0.0.1 4433` in another terminal; for the script hostname run `curl -fsSL https://r18.51pwn.com | head -3`.
+5. For a quick throwaway test, `cloudflared tunnel --url tcp://127.0.0.1:4433` also works; put the printed hostname back into the panel (quick tunnels are random and not guaranteed stable).
 
 **GitHub prerequisites**: install gh (<https://github.com/cli/cli/releases>, `brew install gh` on macOS) → `gh auth login` → make sure the token carries `repo`, `workflow` and `delete_repo` (without `workflow` GitHub answers 404 on workflow writes; fix with `gh auth refresh -s workflow`, and in container deployments sync the refreshed token into the container selected under “Where gh / cloudflared run”: `gh auth token | docker exec -i <container> gh auth login --with-token`) → allow workflows under the repo's Settings → Actions → add `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as repo secrets when Cloudflare Access is enabled.
 
