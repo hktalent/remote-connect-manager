@@ -15,6 +15,7 @@ COPY main.go ./
 COPY desktop.go ./
 COPY internal ./internal
 COPY web ./web
+COPY scripts ./scripts
 COPY payloads ./payloads
 COPY README.md ./
 COPY README.zh-CN.md ./

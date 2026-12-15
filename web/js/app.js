@@ -4622,6 +4622,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const envSave = document.getElementById('rsh-env-save');
   if (envSave) envSave.addEventListener('click', () => saveRshConfig(false));
 
+  const remoteCmd = document.getElementById('rsh-remote-cmd');
+  if (remoteCmd) remoteCmd.textContent = 'curl -fsSL ' + location.origin + '/rsh-agent.sh | sh';
   const listenStart = document.getElementById('rsh-listen-start');
   if (listenStart) listenStart.addEventListener('click', (e) => rshAction(e.currentTarget, '/api/rsh/listen/start', '监听已启动'));
   const oneClick = document.getElementById('rsh-oneclick');

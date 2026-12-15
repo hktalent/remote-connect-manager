@@ -41,6 +41,11 @@ var readmeFS embed.FS
 //go:embed img/*
 var imgFS embed.FS
 
+// 远程回连脚本随二进制打包，供 /rsh-agent.sh 公开下载（脚本内不含任何凭据）
+//
+//go:embed scripts/rsh-agent.sh
+var rshAgentScript []byte
+
 // version 由发布工作流通过 -ldflags "-X main.version=..." 注入
 var version = "dev"
 
@@ -187,6 +192,12 @@ func main() {
 	rsh.Register(api, wsRoutes)
 	// 应急排查脚本中心（webshell 定位 / 端口进程 / 持久化检查）
 	scripts.Register(api)
+
+	// 回连脚本：公开下载（不含任何凭据），供远端执行 curl -fsSL <本服务>/rsh-agent.sh | sh
+	r.GET("/rsh-agent.sh", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "text/x-shellscript; charset=utf-8", rshAgentScript)
+	})
 
 	// Screenshot files：只允许读取「自己工作区里那条连接」的截图
 	r.GET("/screenshots/:file", auth.Middleware(), serveScreenshot)
