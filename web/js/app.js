@@ -3800,9 +3800,10 @@ function openNcTerminal(sessionId, opts) {
 
   const win = { el, term, fit, ws, ended: false, id: sessionId };
   ncWindows.set(sessionId, win);
-  attachCleanBtn(el.querySelector('.nc-win-btns'), () => (
-    ws.readyState === WebSocket.OPEN ? { ws } : null
-  ), { mode: 'head' });
+  attachCleanBtn(el.querySelector('.nc-win-btns'), () => {
+    const w = ncWindows.get(sessionId);
+    return w && w.ws && w.ws.readyState === WebSocket.OPEN ? { ws: w.ws } : null;
+  }, { mode: 'head' });
 
   // 只有「新会话」才给焦点，避免批量回连时抢焦点
   ws.onopen = () => {
@@ -4368,11 +4369,12 @@ function renderRshStatus(st) {
 function renderRshSessions() {
   const box = document.getElementById('rsh-sess-list');
   if (!box) return;
-  if (!rshSessionsCache.length) {
+  const shown = rshSessionsCache.filter((s) => !s.closed);
+  if (!shown.length) {
     box.innerHTML = '<div class="nc-empty">还没有回连。运行 GitHub Actions 工作流后会自动出现在这里。</div>';
     return;
   }
-  box.innerHTML = rshSessionsCache.map((s) => `
+  box.innerHTML = shown.map((s) => `
     <div class="rsh-sess ${s.closed ? 'closed' : ''}" data-id="${escapeHtml(s.id)}">
       <div class="rsh-sess-main">
         <div class="rsh-sess-title">${escapeHtml(s.remote || s.id.slice(0, 8))}</div>
@@ -4470,9 +4472,10 @@ function openRshTerminal(sessionId, opts) {
 
   const win = { el, term, fit, ws, ended: false, id: sessionId, lastCols: term.cols, lastRows: term.rows };
   rshWindows.set(sessionId, win);
-  attachCleanBtn(el.querySelector('.nc-win-btns'), () => (
-    ws.readyState === WebSocket.OPEN ? { ws } : null
-  ), { mode: 'head' });
+  attachCleanBtn(el.querySelector('.nc-win-btns'), () => {
+    const w = rshWindows.get(sessionId);
+    return w && w.ws && w.ws.readyState === WebSocket.OPEN ? { ws: w.ws } : null;
+  }, { mode: 'head' });
 
   const pushSize = (force) => {
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -4767,7 +4770,10 @@ function attachCleanBtn(container, getTarget, opts) {
 
 async function openPushScript(target) {
   pushScriptTarget = target;
-  document.getElementById('push-script-modal').classList.remove('hidden');
+  const mod = document.getElementById('push-script-modal');
+  // 浮动终端窗口的 z-index 从 4100 递增，弹窗必须压在所有窗口之上
+  mod.style.zIndex = String(++ncZ + 100);
+  mod.classList.remove('hidden');
   const ta = document.getElementById('push-script-body');
   const msg = document.getElementById('push-script-msg');
   msg.textContent = '加载中…';

@@ -556,6 +556,25 @@ func (s *session) close() {
 			delete(s.subs, id)
 		}
 		s.mu.Unlock()
+		// 连接关闭 10 秒后彻底移除：列表、历史输出、尾部缓冲都不保留
+		time.AfterFunc(10*time.Second, func() {
+			mu.Lock()
+			if cur, ok := sessions[s.id]; ok && cur == s {
+				delete(sessions, s.id)
+				kept := order[:0]
+				for _, id := range order {
+					if id != s.id {
+						kept = append(kept, id)
+					}
+				}
+				order = kept
+			}
+			mu.Unlock()
+			s.mu.Lock()
+			s.hist = nil
+			s.tail = nil
+			s.mu.Unlock()
+		})
 	})
 }
 
