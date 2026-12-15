@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/ssh"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 	sshx "remote-connect-manager/internal/ssh"
 )
@@ -32,6 +33,9 @@ type Tunnel struct {
 	TargetHost string `json:"target_host"` // 目标地址：local 在跳板机侧，remote 在本机侧
 	TargetPort int    `json:"target_port"`
 	CreatedAt  string `json:"created_at"`
+
+	// Owner 归属工作区：隧道只对创建者（及其工作区）可见
+	Owner string `json:"-"`
 
 	client *ssh.Client
 	ln     net.Listener
@@ -70,12 +74,16 @@ type createReq struct {
 	ListenPort int    `json:"listen_port"`
 }
 
-// List 返回当前所有隧道
+// List 返回当前帐号工作区的隧道
 func List(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	mu.Lock()
 	defer mu.Unlock()
 	out := make([]*Tunnel, 0, len(tunnels))
 	for _, t := range tunnels {
+		if t.Owner != ws {
+			continue
+		}
 		out = append(out, t)
 	}
 	base, max := portRange()
@@ -111,7 +119,7 @@ func Create(c *gin.Context) {
 		return
 	}
 
-	conn, err := config.GetConnectionByID(req.ConnectionID)
+	conn, err := config.GetConnectionByID(auth.WorkspaceID(c), req.ConnectionID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
 		return
@@ -123,15 +131,16 @@ func Create(c *gin.Context) {
 		return
 	}
 
+	owner := auth.WorkspaceID(c)
 	if req.Mode == "remote" {
-		createRemote(c, conn, client, req)
+		createRemote(c, owner, conn, client, req)
 		return
 	}
-	createLocal(c, conn, client, req)
+	createLocal(c, owner, conn, client, req)
 }
 
 // createLocal 正向（本地转发）：本机监听 → 远端目标
-func createLocal(c *gin.Context, conn *config.Connection, client *ssh.Client, req createReq) {
+func createLocal(c *gin.Context, owner string, conn *config.Connection, client *ssh.Client, req createReq) {
 	if req.RemotePort <= 0 || req.RemotePort > 65535 {
 		client.Close()
 		c.JSON(http.StatusBadRequest, gin.H{"error": "目标端口必填（1-65535）"})
@@ -159,6 +168,7 @@ func createLocal(c *gin.Context, conn *config.Connection, client *ssh.Client, re
 			TargetHost: req.RemoteHost,
 			TargetPort: req.RemotePort,
 			CreatedAt:  time.Now().Format(time.RFC3339),
+			Owner:      owner,
 			client:     client,
 			ln:         ln,
 		}
@@ -172,7 +182,7 @@ func createLocal(c *gin.Context, conn *config.Connection, client *ssh.Client, re
 }
 
 // createRemote 反向（远端转发）：跳板机监听 → 本机目标
-func createRemote(c *gin.Context, conn *config.Connection, client *ssh.Client, req createReq) {
+func createRemote(c *gin.Context, owner string, conn *config.Connection, client *ssh.Client, req createReq) {
 	if req.ListenPort <= 0 || req.ListenPort > 65535 {
 		client.Close()
 		c.JSON(http.StatusBadRequest, gin.H{"error": "远端监听端口必填（1-65535）"})
@@ -208,6 +218,7 @@ func createRemote(c *gin.Context, conn *config.Connection, client *ssh.Client, r
 		TargetHost: req.LocalHost,
 		TargetPort: req.LocalPort,
 		CreatedAt:  time.Now().Format(time.RFC3339),
+		Owner:      owner,
 		client:     client,
 		ln:         ln,
 	}
@@ -226,10 +237,16 @@ func createRemote(c *gin.Context, conn *config.Connection, client *ssh.Client, r
 	c.JSON(http.StatusOK, t)
 }
 
-// Delete 关闭并移除隧道
+// Delete 关闭并移除隧道（只能删自己工作区的）
 func Delete(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	mu.Lock()
 	t, ok := tunnels[c.Param("id")]
+	if ok && t.Owner != ws {
+		mu.Unlock()
+		c.JSON(http.StatusNotFound, gin.H{"error": "tunnel not found"})
+		return
+	}
 	if ok {
 		delete(tunnels, c.Param("id"))
 	}

@@ -39,7 +39,7 @@ docker run -d --name remote-connect-manager \
   hktalent/remote-connect-manager:latest
 ```
 
-Open <http://localhost:8088> and you are set. Configuration, keys, screenshots and Web Netcat payloads all live in the mounted `./data`.
+Open <http://localhost:8088> and the **first visit asks you to create the admin account** (no default credentials). Configuration, keys, screenshots and Web Netcat payloads all live in the mounted `./data`.
 
 ## What this project is
 
@@ -47,7 +47,7 @@ When you maintain a handful of Kali / Linux / Windows machines, configuration en
 
 - Backend in Go (Gin + gorilla/websocket): SSH over `golang.org/x/crypto/ssh`, VNC proxied through the noVNC protocol, RDP and Telnet through the Guacamole protocol via `guacd`.
 - Frontend is pure static (xterm.js / noVNC / guacamole-common-js); every dependency is vendored into `web/vendor/` and embedded into the binary with `embed.FS`, so it works offline.
-- Configuration and keys are stored as JSON under `data/`, screenshots under `data/screenshots/` — mount a volume and your backup is done.
+- Configuration and keys are stored as JSON under `data/workspaces/<account-id>/` (per-account isolation), with screenshots in the same workspace — mount a volume and your backup is done.
 - One codebase, three ways to run it: **desktop build** (`--desktop`, opens an app window), **command-line / server mode** (default `:8080`), and **Docker** (`docker-compose.yml`).
 
 ## Features
@@ -261,6 +261,65 @@ Seed listeners (created on first start; redis / ldap / http / rmi start automati
 - `NETCAT_PUBLIC_HOST`: the externally visible host used to build the LDAP `javaCodeBase`, `127.0.0.1` by default; when attacking from a container or LAN, set it in `.env` or the environment to a local IP the target can reach, e.g. `NETCAT_PUBLIC_HOST=192.168.0.123`.
 - The Docker deployment already maps `8888 / 6379 / 1389 / 8090 / 1099` and `9000-9010`; change `docker-compose.yml` together if you change ports.
 
+### Cloud shell over a tunnel (cloudflared + GitHub Actions)
+
+Map a public hostname (default `rsh.51pwn.com`) to a local listening port through cloudflared, auto-create a public repo with your local GitHub account, and push a tag so an Actions runner dials back with a pty running `bash -li`. The **Cloud Shell** panel opens one independent web terminal per reverse shell, with `vi` / `top` / `more` shortcuts, colors and column width matching a real SSH login.
+
+![Cloud shell panel after one-click start](img/rsh-demo.png)
+
+**Local cloudflared setup (no secrets involved)**
+
+1. Start the local listener in the panel (default `0.0.0.0:4433`; use `127.0.0.1` when cloudflared runs on the same host).
+2. Route DNS for a named tunnel: `cloudflared tunnel route dns <tunnel-name> rsh.51pwn.com`, then add this ingress entry before `http_status:404` in `config.yml`:
+
+   ```yaml
+   - hostname: rsh.51pwn.com
+     service: tcp://127.0.0.1:4433
+   ```
+
+   When cloudflared runs in Docker, use `tcp://host.docker.internal:4433` and make sure the host port is reachable.
+3. Self-test: `cloudflared access tcp --hostname rsh.51pwn.com --url 127.0.0.1:4433`, then `nc 127.0.0.1 4433` in another terminal.
+4. For a quick throwaway test, `cloudflared tunnel --url tcp://127.0.0.1:4433` also works; put the printed hostname back into the panel (quick tunnels are random and not guaranteed stable).
+
+**GitHub side**: fill in the account / repo (leave blank for a random name) and click “Create repo & push tag”. The workflow installs cloudflared, dials back through the tunnel and runs the pty agent; multiple runners produce multiple isolated web terminals. If Cloudflare Access protects the hostname, add `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as repository secrets.
+
+**Temporary repo cleanup**: tick “delete the temporary repo after all web terminals are closed” and the last terminal closing triggers a GitHub API call that deletes that temporary project — only repos created by this feature and recorded as such are touched, never your other repos. The temporary repo only contains `.github/workflows/*` and the pty agent script, with no tokens, certificates or tunnel credentials.
+
+> The reverse-shell endpoint has no extra authentication — protect the hostname with a Cloudflare Access service token or source restrictions. The public repo only contains the workflow and the pty script; delete it and stop the listener when done.
+
+**Running this app inside Docker (gh / cloudflared live outside)**
+
+The image ships neither `gh` nor `cloudflared`; both usually live on the host or in another container. The panel's “gh / cloudflared execution” selector has two modes:
+
+- `Local`: `gh` / `cloudflared` exist in the current environment (bare metal, or an image you extended yourself).
+- `docker exec container`: this app borrows the binaries and credentials of a container through `docker exec`. Requirements:
+  1. `/var/run/docker.sock` is mounted (`docker-compose.yml` already does this, and the image includes the docker CLI);
+  2. a container on the host has `gh` and `cloudflared` installed and has run `gh auth login` (e.g. `docker run -d --name kali-gh ... sleep infinity`);
+  3. fill in that container name in the panel and save. The status grid reports whether the container is reachable and whether gh is logged in.
+
+cloudflared inside that external container must dial back to this app's listener; `127.0.0.1` points at itself, so use the host address:
+
+```yaml
+- hostname: rsh.51pwn.com
+  service: tcp://host.docker.internal:4433
+```
+
+`docker-compose.yml` already declares `extra_hosts: host.docker.internal:host-gateway`, and host port 4433 is published to this container. On Linux external containers that do not resolve `host.docker.internal`, use the host LAN IP instead.
+
+Repo creation, workflow upload, tag creation and deletion all go through `gh api` (no local git checkout), so they work the same whether the command runs locally or in a container.
+
+### Team accounts (admin / normal users / workspace isolation)
+
+Multi-account support is built in: the first page visit asks you to **create the admin account** (there are no built-in credentials), and all pre-existing data (connections, keys, scripts, screenshots) is migrated into that admin workspace automatically.
+
+- **Sign in / out**: every API returns 401 while signed out, so the page only shows the login form. The top bar shows the current account and role; “Sign out” clears the session cookie.
+- **Admins add normal accounts**: under “Accounts” in the top bar, set a username (2–32 alphanumerics) and an initial password (min 6 chars), pick “User” or “Admin”, and optionally tick **share my workspace**.
+- **Normal accounts are not feature-limited**: SSH / VNC / RDP / Telnet / SFTP / port forwarding / IR scripts / listeners / cloud shell all work; they just cannot see “Accounts”.
+- **Workspace isolation**: each account owns `data/workspaces/<account-id>/` containing `connections.db`, `keys/`, `scripts.json` and `screenshots/`. Accounts can neither see nor reference each other's connections and keys. An account with “share my workspace” reads and writes the admin workspace directly (same privileges — use with care).
+- **Account management**: disable / enable, reset password (old sessions of that user are invalidated immediately), toggle shared vs. own workspace, delete. You cannot delete yourself or the last admin, and a workspace still shared by others cannot be deleted; deleting an account keeps its data files on disk.
+- **Shared services**: Web Netcat listeners and the cloud shell are process-wide singletons (a port can only be bound once) and are visible to every signed-in account.
+- **Storage & security**: accounts live in `data/users.json` with PBKDF2-HMAC-SHA256 hashed passwords; session tokens exist only in memory plus an HttpOnly cookie, so a restart requires signing in again. The program does not terminate TLS itself — put it behind a reverse proxy on public networks.
+
 ### Incident response scripts
 
 A small, editable script centre that pushes read-only triage commands to any SSH connection and shows the output in the page. Scripts are plain text you can edit online; `sh` / `bash` / `python3` / `perl` are supported, and the argument box is passed as `$1` (e.g. the scan root).
@@ -269,7 +328,7 @@ A small, editable script centre that pushes read-only triage commands to any SSH
 - **Listening ports and processes** (`sh`): `ss -tulnp` → `netstat` → `lsof` fallback chain, then reverses every pid to its executable path, user and full command line; on macOS/BSD it uses `lsof` and `ps` because `/proc` does not exist.
 - **Persistence audit** (`sh`): `authorized_keys` (with permissions and mtime), crontabs, recently added systemd units, `rc.local` / `ld.so.preload` / `profile.d`, and user-level autostart entries with suspicious `curl|wget|base64|nc` patterns.
 - **Editing**: the left list holds built-ins (marked `builtin`) and your own scripts. Save creates a new script or updates the selected one; built-ins can be "restore default"d but not deleted; "delete" only applies to custom ones. Timeout is per script (default 120 s, max 1800 s) and output is capped at 4 MB.
-- **Storage**: `data/scripts.json`. Built-in scripts carry a revision number so a code upgrade refreshes them automatically, while your own scripts are never touched.
+- **Storage**: `data/workspaces/<account-id>/scripts.json` (per account). Built-in scripts carry a revision number so a code upgrade refreshes them automatically, while your own scripts are never touched.
 
 ### Command snippets (⚡ in the SSH session toolbar)
 
@@ -358,6 +417,7 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 - **Two-way file transfer**: SSH supports drag-and-drop / paste upload, panel download, drag out to the desktop and whole-directory sync; RDP moves files both ways through the shared drive.
 - **Clipboard everywhere**: text syncs both ways, terminal selections copy straight to the system clipboard, and pasting needs no context menu.
 - **Single binary with embedded frontend**: `go build` produces one executable with the frontend packaged inside.
+- **Team ready**: multi-account with admin-created users, PBKDF2 password hashing and per-account workspaces (connections / keys / scripts / screenshots), or an opt-in shared workspace.
 
 ## Tech stack
 
@@ -370,7 +430,7 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 | RDP | Guacamole protocol tunnel + `guacd` 1.5.5 |
 | Telnet | Guacamole protocol tunnel + `guacd` 1.5.5 (terminal rendering) |
 | Frontend | vanilla JS, xterm.js 5.3 (with the canvas renderer used for screenshots), noVNC, guacamole-common-js |
-| Storage | JSON files (`data/connections.db`) + screenshot files (`data/screenshots/`) |
+| Storage | Accounts and workspaces: `data/users.json` + `data/workspaces/<account-id>/` (JSON files + screenshots) |
 | Deployment | Docker multi-stage build + docker compose |
 
 ## Layout
@@ -379,7 +439,8 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 remote-connect-manager/
 ├── main.go                     # routes, embedded frontend, auto-import of ~/.ssh keys at startup
 ├── internal/
-│   ├── config/                 # connection config CRUD (JSON persistence)
+│   ├── auth/                   # multi-account: sessions, account management, workspace isolation
+│   ├── config/                 # connection config CRUD (JSON persistence, per workspace)
 │   ├── keys/                   # key store: scan, generate, import, edit, load signer
 │   ├── ssh/                    # SSH WebSocket + PTY passthrough
 │   ├── sftp/                   # SFTP file API (list / upload / download / mkdir / remove)
@@ -538,6 +599,7 @@ Default mounts and settings (see [docker-compose.yml](docker-compose.yml)):
 | `NETCAT_PUBLIC_HOST` | externally visible host for the LDAP `javaCodeBase` in the Web Netcat seed listeners, taken from `.env` (`127.0.0.1` by default; set it to an IP the target can reach when attacking) |
 | `8888 / 6379 / 1389 / 8090 / 1099` | built-in exp listeners: reverse shell / Redis Rogue / LDAP-JNDI / JNDI CodeBase / RMI; change both sides together |
 | `9000-9010` | generic Web Netcat listener range; listeners you create must use a port inside it (or add a matching mapping) to be reachable from the host |
+| `4433` | local listener port for the cloud shell; keep it in sync with `data/rsh.json` |
 | `host.docker.internal:host-gateway` | lets the container reach virtual machines / forwarded ports on the host |
 
 To change the port just edit the left side of `"8088:8080"` in compose, e.g. `"9090:8080"`.
@@ -570,7 +632,7 @@ Open <http://127.0.0.1:8080> and start using it.
 
 Notes for standalone mode:
 
-- **The data directory follows the working directory**: `data/connections.db`, `data/keys/`, `data/screenshots/` are all relative to the current directory at startup. Start it from a fixed directory (Windows shortcuts need "Start in" set), and copy `data/` when migrating.
+- **The data directory follows the working directory**: `data/users.json` and `data/workspaces/` (connections, keys, screenshots, scripts) are all relative to the current directory at startup. Start it from a fixed directory (Windows shortcuts need "Start in" set), and copy `data/` when migrating.
 - **Key source**: `$HOME/.ssh` is scanned automatically (Windows: `C:\Users\<you>\.ssh`); use `SSH_SCAN_DIR` to scan a different directory.
 - **RDP depends on guacd**: SSH / VNC work out of the box, RDP needs a `guacd` on the machine or the LAN:
 
@@ -597,7 +659,7 @@ Click "key management" at the top-right:
 - "generate new key" creates a key pair with the given name;
 - each key can "copy public key" (paste into `~/.ssh/authorized_keys` on the target), "edit" (rename / change content) or "delete".
 
-Key files actually live in `data/keys/`; the source directory can be set with the `SSH_SCAN_DIR` environment variable (by default `/host-ssh` then `$HOME/.ssh`).
+Key files actually live in `data/workspaces/<account-id>/keys/`; the source directory can be set with the `SSH_SCAN_DIR` environment variable (by default `/host-ssh` then `$HOME/.ssh`).
 
 ## Environment variables
 
@@ -613,24 +675,28 @@ Key files actually live in `data/keys/`; the source directory can be set with th
 
 ### Data directory
 
-All runtime data lives under `data/` in the startup directory (inside the container it is `/app/data`):
+All runtime data lives under `data/` in the startup directory (inside the container it is `/app/data`). Multi-account data is isolated per workspace:
 
 ```
 data/
-├── connections.db        # connection config, actually a JSON array (not SQLite)
-├── keys/                 # key store
-│   ├── id_rsa            # private key (the filename is the key name)
-│   ├── id_rsa.pub        # public key
-│   └── .manifest.json    # key source record: { "id_rsa": "/Users/you/.ssh/id_rsa" }
-├── screenshots/          # card backgrounds: <connection-id>_<nanosecond-timestamp>.jpg|png (only the latest per connection is kept)
-├── netcat.json           # Web Netcat listener config (ports, modes, rules, auto command sets)
-├── netcat-payloads/      # payloads referenced by rules / CodeBase (seeded from the repo's payloads/ at startup)
-├── scripts.json          # incident-response scripts (built-ins + your own; output goes back to the browser only)
+├── users.json                  # account store (PBKDF2 hashes, no plaintext passwords)
+├── workspaces/                 # one workspace per account
+│   └── <account-id>/
+│       ├── connections.db      # connection config, a JSON array (not SQLite)
+│       ├── keys/               # key store: private keys / public keys / .manifest.json
+│       ├── scripts.json        # incident-response scripts (built-ins + your own)
+│       └── screenshots/        # card backgrounds: <connection-id>_<nanosecond>.jpg|png (latest only)
+├── cwd.json                    # last directory per SSH session (keyed by connection id)
+├── netcat.json                 # Web Netcat listener config (ports, modes, rules, auto commands)
+├── netcat-payloads/            # payloads referenced by rules / CodeBase (seeded from payloads/)
+└── rsh.json                    # cloud shell config (cloudflared / GitHub repo options)
 ```
+
+`netcat.json`, `netcat-payloads/` and `rsh.json` belong to process-wide shared services: every account sees them, they are not split per workspace.
 
 The repository's top-level `payloads/` is the payload source shipped with the image (`exp.so`, `Exploit.class`, `spark-rce.jar`, `cc1/cc6/cc9/cb1`, …), see "Built-in Exp payloads".
 
-### Connection config (`data/connections.db`)
+### Connection config (`data/workspaces/<account-id>/connections.db`)
 
 The file is re-read on every request, so **editing the JSON directly also works** (refresh the page afterwards, no restart needed). Format:
 
@@ -663,14 +729,14 @@ The file is re-read on every request, so **editing the JSON directly also works*
 | `host` / `port` | target address; RDP defaults to 3389, VNC 5900, SSH 22, Telnet 23 |
 | `username` | login user (may be empty for VNC) |
 | `auth_type` | `key` or `password` (SSH only) |
-| `key_name` | name of a key under `data/keys/`; if the key has a passphrase, put it in `password` |
+| `key_name` | name of a key in the same workspace's `keys/`; if the key has a passphrase, put it in `password` |
 | `password` | VNC / RDP / Telnet password, or the SSH key passphrase |
 | `width` / `height` / `security` | RDP / VNC display parameters, defaults decided by the server (1280×720, `any`) |
 | `color_depth` | RDP color depth: `24` (default) / `16` (recommended, saves bandwidth) / `8` (fastest); resolution unchanged, only color precision drops |
 | `vnc_quality` | VNC quality: `high` / `medium` (default) / `low`, mapped to noVNC's `qualityLevel` and `compressionLevel` |
 | `screenshot` | card background URL, written by the program — do not fill it in manually |
 
-> `data/connections.db` may contain plaintext passwords; treat it as a sensitive file (in the Docker deployment it lives in `./data` on the host).
+> `data/workspaces/<account-id>/connections.db` may contain plaintext passwords; treat it as a sensitive file (in the Docker deployment it lives in `./data` on the host).
 
 ### Key files
 
@@ -696,8 +762,16 @@ The file is re-read on every request, so **editing the JSON directly also works*
 
 ## API overview
 
+Every `/api/*` route except `/api/auth/*`, plus every `/ws/*` route, requires a signed-in session (cookie `rcm_session`, or `Authorization: Bearer <token>`). Data is isolated per account workspace.
+
 | Method | Path | Description |
 | --- | --- | --- |
+| GET | `/api/auth/status` | auth state (`setup_required` / `authenticated` / `user`) |
+| POST | `/api/auth/setup` | create the first admin account (only while no account exists; signs in on success) |
+| POST | `/api/auth/login`, `/api/auth/logout` | sign in / sign out |
+| POST | `/api/auth/password` | change your own password (`old_password` / `new_password`) |
+| GET/POST | `/api/users` | admin: account list / create (`username`, `password`, `role`, `share`) |
+| PUT/DELETE | `/api/users/:id` | admin: enable/disable, reset password, toggle shared workspace, delete |
 | GET | `/api/connections` | connection list (without passwords / private keys) |
 | GET/POST | `/api/connections`, `/api/connections/:id` | list / create / update / delete config |
 | GET/POST | `/api/connections/:id/screenshot` | get screenshot URL / upload a screenshot (`{"data":"data:image/jpeg;base64,..."}`) |

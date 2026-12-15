@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.title">远程连接管理器</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<link rel="stylesheet" href="/css/style.css?v=20261214e">
+<link rel="stylesheet" href="/css/style.css?v=20261215g">
 </head>
 <body>
 <div id="app">
@@ -14,14 +14,61 @@
     <div class="actions">
       <button id="btn-add" class="btn-primary" data-i18n="top.add">+ 新建连接</button>
       <button id="btn-netcat" class="btn-secondary" data-i18n="top.netcat">网络监听</button>
+      <button id="btn-rsh" class="btn-secondary" data-i18n="top.rsh" title="cloudflared 隧道 + GitHub Actions 回连 bash">云回连</button>
       <button id="btn-scripts" class="btn-secondary" data-i18n="top.scripts">应急排查</button>
       <button id="btn-keys" class="btn-secondary" data-i18n="top.keys">密钥管理</button>
+      <button id="btn-users" class="btn-secondary hidden" data-i18n="top.users">帐号管理</button>
+      <span id="user-chip" class="user-chip hidden"><span id="user-name"></span></span>
+      <button id="btn-logout" class="btn-secondary hidden" data-i18n="top.logout">退出</button>
       <button id="btn-lang" class="btn-secondary" title="Language / 语言">EN</button>
       <button id="btn-about" class="btn-secondary" data-i18n="top.about">关于</button>
     </div>
   </header>
 
   <main id="card-grid" class="card-grid"></main>
+</div>
+
+<!-- 登录 / 首次初始化管理员遮罩 -->
+<div id="auth-overlay" class="auth-overlay hidden">
+  <div class="auth-card">
+    <h2 id="auth-title">登录</h2>
+    <p id="auth-desc" class="hint"></p>
+    <form id="auth-form">
+      <label data-i18n="auth.username">用户名<input id="auth-username" type="text" autocomplete="username" spellcheck="false"></label>
+      <label data-i18n="auth.password">密码<input id="auth-password" type="password" autocomplete="current-password"></label>
+      <label id="auth-confirm-row" class="hidden" data-i18n="auth.confirm">确认密码<input id="auth-confirm" type="password" autocomplete="new-password"></label>
+      <div id="auth-error" class="auth-error hidden"></div>
+      <button id="auth-submit" type="submit" class="btn-primary">登录</button>
+    </form>
+    <p class="hint auth-tip" data-i18n="auth.tip">普通帐号由管理员在「帐号管理」里添加；每个帐号有独立工作区（连接 / 密钥 / 脚本 / 截图），也可以选择共享管理员的工作区。</p>
+  </div>
+</div>
+
+<!-- 管理员：帐号管理 -->
+<div id="users-modal" class="modal hidden">
+  <div class="modal-content users-modal">
+    <div class="modal-header">
+      <h2 data-i18n="users.title">帐号管理</h2>
+      <button class="close-btn" onclick="RCMAuth.closeUsersModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form id="user-create-form" class="user-create">
+        <input name="username" type="text" placeholder="用户名（2-32 位字母数字）" required spellcheck="false">
+        <input name="password" type="password" placeholder="初始密码（至少 6 位）" required>
+        <select name="role">
+          <option value="user">普通帐号</option>
+          <option value="admin">管理员</option>
+        </select>
+        <label class="nc-check"><input type="checkbox" name="share"> 共享我的工作区（连接 / 密钥 / 脚本 / 截图）</label>
+        <button type="submit" class="btn-primary">添加帐号</button>
+      </form>
+      <div id="users-list" class="users-list"></div>
+      <p class="hint">每个帐号的数据在 <code>data/workspaces/&lt;帐号ID&gt;/</code> 下；删除帐号不会删除已有数据文件。Web Netcat 与「云回连」是共享运行服务，所有帐号都能看到。</p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-secondary" onclick="RCMAuth.closeUsersModal()">关闭</button>
+    </div>
+  </div>
 </div>
 
 <!-- Config Modal -->
@@ -410,6 +457,123 @@
   </div>
 </div>
 
+<!-- 云隧道回连 Shell：cloudflared 把本机 nc/bash 回连端口映射成子域名 -->
+<div id="rsh-modal" class="modal hidden">
+  <div class="modal-content rsh-modal">
+    <div class="modal-header">
+      <h2>云隧道回连 Shell</h2>
+      <div class="about-actions">
+        <span id="rsh-pill" class="rsh-pill off">未监听</span>
+        <button id="rsh-refresh" class="btn-secondary">刷新</button>
+        <button class="close-btn" onclick="closeRshModal()">&times;</button>
+      </div>
+    </div>
+    <div class="modal-body rsh-body">
+      <div id="rsh-msg" class="rsh-msg hidden"></div>
+
+      <div class="rsh-grid">
+        <section class="rsh-card">
+          <h3>隧道与本机监听</h3>
+          <div class="rsh-form">
+            <label>隧道主机名<input id="rsh-host" type="text" spellcheck="false" placeholder="rsh.51pwn.com"></label>
+            <label>监听地址<input id="rsh-bind" type="text" spellcheck="false" placeholder="0.0.0.0"></label>
+            <label>监听端口<input id="rsh-port" type="number" min="1" max="65535"></label>
+            <label>cloudflared 路径<input id="rsh-cf-path" type="text" spellcheck="false" placeholder="cloudflared"></label>
+            <label class="rsh-wide">cloudflared 启动命令
+              <input id="rsh-tunnel-cmd" type="text" spellcheck="false" placeholder="cloudflared tunnel --url tcp://127.0.0.1:4433">
+            </label>
+            <label>gh / cloudflared 执行位置
+              <select id="rsh-exec-mode">
+                <option value="local">本机（当前环境已安装）</option>
+                <option value="docker">docker exec 外部容器</option>
+              </select>
+            </label>
+            <label>外部容器名<input id="rsh-exec-container" type="text" spellcheck="false" placeholder="例如 kali-gh"></label>
+            <label>docker 路径<input id="rsh-exec-docker" type="text" spellcheck="false" placeholder="docker"></label>
+          </div>
+          <label class="nc-check"><input type="checkbox" id="rsh-auto-start"> 程序启动时自动开始监听</label>
+          <label class="nc-check"><input type="checkbox" id="rsh-auto-tunnel"> 一键启动时自动拉起 cloudflared（命名隧道已在外部跑时关掉）</label>
+          <div class="rsh-actions">
+            <button id="rsh-oneclick" class="btn-primary">一键启动并回连</button>
+            <button id="rsh-save" class="btn-secondary">保存配置</button>
+            <button id="rsh-stop-all" class="btn-secondary">停止全部</button>
+            <button id="rsh-log-clear" class="btn-secondary">清空日志</button>
+          </div>
+          <pre id="rsh-job-log" class="rsh-log hidden"></pre>
+          <div id="rsh-tunnel-info" class="rsh-status-grid"></div>
+          <pre id="rsh-tunnel-log" class="rsh-log hidden"></pre>
+          <p class="rsh-note">隧道已在别处运行时（例如系统服务或 Docker），不需要再点「启动 cloudflared」，只要保证本机监听与 ingress 端口一致。</p>
+          <p class="rsh-note">本程序跑在 Docker 里时，镜像通常没有 <code>gh</code> / <code>cloudflared</code>。把 <code>/var/run/docker.sock</code> 挂进本容器，执行位置选「docker exec 外部容器」并填宿主机上「已装 gh + cloudflared、且已 <code>gh auth login</code>」的容器名即可借用它的命令与凭据；此时 cloudflared 回源到本容器要写 <code>tcp://host.docker.internal:4433</code>（不是 127.0.0.1）。</p>
+        </section>
+
+        <section class="rsh-card">
+          <h3>GitHub Actions 自动项目</h3>
+          <div class="rsh-form">
+            <label>账号<input id="rsh-gh-owner" type="text" spellcheck="false" placeholder="留空 = 本地 gh 登录账号"></label>
+            <label>仓库名<input id="rsh-gh-repo" type="text" spellcheck="false" placeholder="留空 = 随机 rsh-xxxxxxxx"></label>
+            <label>可见性
+              <select id="rsh-gh-vis">
+                <option value="public">公开</option>
+                <option value="private">私有</option>
+              </select>
+            </label>
+            <label>tag 前缀<input id="rsh-gh-tag" type="text" spellcheck="false" placeholder="rsh-"></label>
+          </div>
+          <label class="nc-check"><input type="checkbox" id="rsh-gh-autodelete"> 关闭全部网页终端后自动删除临时仓库</label>
+          <div class="rsh-actions">
+            <button id="rsh-gh-open" class="btn-secondary hidden">打开仓库</button>
+            <button id="rsh-gh-actions" class="btn-secondary hidden">Actions 运行</button>
+          </div>
+          <div id="rsh-gh-info" class="rsh-status-grid"></div>
+          <p class="rsh-note">依赖 <code>gh</code> CLI（先 <code>gh auth login</code>）：建仓、写工作流、创建 tag 全部走 <code>gh api</code>，不依赖本地 git。本程序跑在容器里时，把上方「执行位置」设为 <code>docker exec 外部容器</code>，就会借用那个容器里的 gh 与登录状态。仓库只包含工作流与 pty 回连脚本，不含任何令牌。若域名启用了 Cloudflare Access，在仓库 Secrets 里配置 <code>CF_ACCESS_CLIENT_ID</code> / <code>CF_ACCESS_CLIENT_SECRET</code>，工作流会自动使用。</p>
+        </section>
+      </div>
+
+      <section class="rsh-card">
+        <div class="rsh-sessions-head">
+          <h3>回连会话 <span id="rsh-sess-count" class="hint">0</span></h3>
+          <label class="nc-auto"><input type="checkbox" id="rsh-auto-open"> 新回连自动弹终端</label>
+          <button id="rsh-open-latest" class="btn-secondary">打开最新</button>
+        </div>
+        <div id="rsh-sess-list" class="rsh-sess-list"></div>
+      </section>
+
+      <details class="rsh-guide">
+        <summary>终端环境自动设置（TERM / PS1 / stty，决定快捷键、颜色与文本宽度）</summary>
+        <p class="hint">浏览器终端第一次挂到会话时自动下发；<code>{rows}</code> <code>{cols}</code> 会替换成当前终端行列。窗口尺寸变化时，只有在 shell 空闲且停在提示符时才会补发 stty，避免打进 vi / top。</p>
+        <label class="nc-check"><input type="checkbox" id="rsh-env-enabled"> 启用自动环境设置</label>
+        <textarea id="rsh-env-template" class="rsh-env" rows="9" spellcheck="false"></textarea>
+        <div class="rsh-actions">
+          <button id="rsh-env-save" class="btn-secondary">保存环境设置</button>
+        </div>
+      </details>
+
+      <details class="rsh-guide">
+        <summary>cloudflared 本地配置步骤（不涉及任何密钥 / 证书内容）</summary>
+        <ol>
+          <li><b>启动本机监听</b>：默认 <code>0.0.0.0:4433</code>（点上方「启动监听」）。cloudflared 与本程序同机时可改成 <code>127.0.0.1</code>，更安全。</li>
+          <li><b>命名隧道（推荐，固定域名）</b>：确认隧道名后给子域名加 DNS 路由：
+            <pre>cloudflared tunnel list
+cloudflared tunnel route dns &lt;隧道名&gt; rsh.51pwn.com</pre>
+            在 cloudflared 使用的 config.yml 的 ingress 里、<code>http_status:404</code> 之前加入：
+            <pre>- hostname: rsh.51pwn.com
+  service: tcp://127.0.0.1:4433</pre>
+            若 cloudflared 跑在 Docker 里，回源地址改成 <code>tcp://host.docker.internal:4433</code>，并确保宿主机 4433 端口可达；改完重启 cloudflared。</li>
+          <li><b>本机自测</b>：另开终端验证隧道是否通：
+            <pre>cloudflared access tcp --hostname rsh.51pwn.com --url 127.0.0.1:4433
+# 再开一个终端
+nc 127.0.0.1 4433</pre>
+            上方会话列表出现连接即表示链路正常。</li>
+          <li><b>临时快速隧道</b>：也可直接运行 <code>cloudflared tunnel --url tcp://127.0.0.1:4433</code>，把输出里的域名填到「隧道主机名」。快速隧道域名随机、不保证稳定，只适合临时测试。</li>
+          <li><b>GitHub 侧</b>：填好账号（留空用本地 gh 登录账号）与仓库名（留空随机），点「创建项目并推送 tag」。工作流会自动安装 cloudflared、经隧道回连，并用 pty 运行 <code>bash -li</code>；多个 runner 同时运行会得到多个互不干扰的网页终端。</li>
+          <li><b>安全提醒</b>：回连入口本身没有额外鉴权，请给该域名配置 Cloudflare Access 服务令牌或限制来源；公开仓库里只有工作流与 pty 脚本；用完请删除仓库并停止监听。</li>
+        </ol>
+        <p class="hint">不要把 cloudflared 的 credentials JSON、tunnel token、证书或 Access 令牌写进仓库和文档，本程序也不会保存这些内容。</p>
+      </details>
+    </div>
+  </div>
+</div>
+
 <!-- Web Netcat 多会话窗口容器：每个反弹连接一个独立窗口，动态创建 -->
 <div id="nc-windows" class="nc-windows"></div>
 
@@ -607,9 +771,10 @@ clear"></textarea>
   import Guacamole from '/vendor/guacamole/guacamole-common.min.js';
   window.Guacamole = Guacamole;
 </script>
-<script src="/js/i18n.js?v=20261215a"></script>
+<script src="/js/i18n.js?v=20261215c"></script>
 <script src="/js/footer.js?v=20261127b"></script>
 <script src="/js/netgraph.js?v=20261215b"></script>
-<script src="/js/app.js?v=20261215d"></script>
+<script src="/js/auth.js?v=20261215b"></script>
+<script src="/js/app.js?v=20261215f"></script>
 </body>
 </html>

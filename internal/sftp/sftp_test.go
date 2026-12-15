@@ -13,12 +13,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/testutil"
 )
 
 func newRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	r.Use(auth.TestUserMiddleware(testutil.TestWorkspace))
 	r.GET("/api/sftp/:id/list", List)
 	r.GET("/api/sftp/:id/download", Download)
 	r.POST("/api/sftp/:id/upload", Upload)

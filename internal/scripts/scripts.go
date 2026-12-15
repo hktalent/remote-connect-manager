@@ -6,7 +6,8 @@
 //   - 脚本以纯文本保存，用户可改；内置脚本可「恢复默认」但不会被覆盖；
 //   - 通过 SSH 会话的 stdin 把脚本喂给解释器，避免层层引号转义；
 //   - 输出有大小上限与超时，防止把浏览器拖死；
-//   - 不做任何隐藏、清理、绕过类动作，全部是只读排查。
+//   - 不做任何隐藏、清理、绕过类动作，全部是只读排查；
+//   - 脚本库按帐号工作区隔离，落在 <dataDir>/workspaces/<workspaceID>/scripts.json。
 package scripts
 
 import (
@@ -38,28 +39,47 @@ type Script struct {
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
-var (
-	mu       sync.RWMutex
-	store    []Script
-	dataFile string
-)
-
 // DefaultTimeout 单次执行默认超时
 const DefaultTimeout = 120
 
 // MaxOutput 单次执行回传的最大字节数
 const MaxOutput = 4 * 1024 * 1024
 
-// Init 载入脚本库；文件不存在时写入内置脚本
-func Init(path string) error {
-	dataFile = path
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+// wsStore 一个工作区的脚本库（懒加载）
+type wsStore struct {
+	file    string
+	scripts []Script
+}
+
+var (
+	mu      sync.Mutex
+	rootDir string
+	stores  = map[string]*wsStore{}
+)
+
+// Init 指定数据根目录；脚本库按工作区懒加载
+func Init(dataDir string) error {
+	rootDir = dataDir
+	return os.MkdirAll(filepath.Join(dataDir, "workspaces"), 0755)
+}
+
+func dataFileFor(ws string) string {
+	return filepath.Join(rootDir, "workspaces", ws, "scripts.json")
+}
+
+// loadStore 载入某工作区脚本库（调用方需持有 mu）
+func loadStore(ws string) (*wsStore, error) {
+	if ws == "" {
+		return nil, fmt.Errorf("未登录：缺少工作区")
+	}
+	file := dataFileFor(ws)
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		return nil, err
 	}
 	loaded := []Script{}
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+	if b, err := os.ReadFile(file); err == nil && len(b) > 0 {
 		if err := json.Unmarshal(b, &loaded); err != nil {
-			return fmt.Errorf("解析脚本库失败: %w", err)
+			return nil, fmt.Errorf("解析脚本库失败: %w", err)
 		}
 	}
 	// 内置脚本按 ID 补齐：老版本升级后能拿到新增的内置项，
@@ -80,38 +100,45 @@ func Init(path string) error {
 		}
 		loaded = append(loaded, d)
 	}
-	mu.Lock()
-	store = loaded
-	mu.Unlock()
-	return save()
+	s := &wsStore{file: file, scripts: loaded}
+	stores[ws] = s
+	if err := saveStore(s); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
-// save 读锁版本：调用方未持锁时使用
-func save() error {
-	mu.RLock()
-	defer mu.RUnlock()
-	return saveLocked()
+// store 取（必要时加载）某工作区的脚本库（调用方需持有 mu）
+func store(ws string) (*wsStore, error) {
+	if s, ok := stores[ws]; ok {
+		return s, nil
+	}
+	return loadStore(ws)
 }
 
-// saveLocked 要求调用方已持有 mu（读锁或写锁），避免重复加锁导致死锁
-func saveLocked() error {
-	b, err := json.MarshalIndent(store, "", "  ")
+// saveStore 原子写入脚本库
+func saveStore(s *wsStore) error {
+	b, err := json.MarshalIndent(s.scripts, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := dataFile + ".tmp"
+	tmp := s.file + ".tmp"
 	if err := os.WriteFile(tmp, b, 0644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dataFile)
+	return os.Rename(tmp, s.file)
 }
 
-// List 返回全部脚本（内置在前，其余按名称）
-func List() []Script {
-	mu.RLock()
-	defer mu.RUnlock()
-	out := make([]Script, len(store))
-	copy(out, store)
+// List 返回某工作区全部脚本（内置在前，其余按名称）
+func List(ws string) []Script {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := store(ws)
+	if err != nil {
+		return []Script{}
+	}
+	out := make([]Script, len(s.scripts))
+	copy(out, s.scripts)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Builtin != out[j].Builtin {
 			return out[i].Builtin
@@ -122,94 +149,103 @@ func List() []Script {
 }
 
 // Get 按 ID 取脚本
-func Get(id string) (Script, bool) {
-	mu.RLock()
-	defer mu.RUnlock()
-	for _, s := range store {
-		if s.ID == id {
-			return s, true
+func Get(ws, id string) (Script, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := store(ws)
+	if err != nil {
+		return Script{}, false
+	}
+	for _, it := range s.scripts {
+		if it.ID == id {
+			return it, true
 		}
 	}
 	return Script{}, false
 }
 
 // Upsert 新建或更新；id 为空则新建
-func Upsert(s Script) (Script, error) {
-	s.Name = strings.TrimSpace(s.Name)
-	if s.Name == "" {
-		return s, fmt.Errorf("脚本名称不能为空")
+func Upsert(ws string, in Script) (Script, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return in, fmt.Errorf("脚本名称不能为空")
 	}
-	if strings.TrimSpace(s.Body) == "" {
-		return s, fmt.Errorf("脚本内容不能为空")
+	if strings.TrimSpace(in.Body) == "" {
+		return in, fmt.Errorf("脚本内容不能为空")
 	}
-	if s.Shell == "" {
-		s.Shell = "sh"
+	if in.Shell == "" {
+		in.Shell = "sh"
 	}
-	switch s.Shell {
+	switch in.Shell {
 	case "sh", "bash", "python3", "perl":
 	default:
-		return s, fmt.Errorf("不支持的解释器：%s（可选 sh/bash/python3/perl）", s.Shell)
+		return in, fmt.Errorf("不支持的解释器：%s（可选 sh/bash/python3/perl）", in.Shell)
 	}
-	if s.Timeout <= 0 || s.Timeout > 1800 {
-		s.Timeout = DefaultTimeout
+	if in.Timeout <= 0 || in.Timeout > 1800 {
+		in.Timeout = DefaultTimeout
 	}
-	s.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
+	in.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
 
 	mu.Lock()
 	defer mu.Unlock()
-	for i := range store {
-		if store[i].ID == s.ID && s.ID != "" {
-			s.Builtin = store[i].Builtin
-			s.Rev = store[i].Rev
-			store[i] = s
-			if err := saveLocked(); err != nil {
-				return s, err
-			}
-			return s, nil
+	s, err := store(ws)
+	if err != nil {
+		return in, err
+	}
+	for i := range s.scripts {
+		if s.scripts[i].ID == in.ID && in.ID != "" {
+			in.Builtin = s.scripts[i].Builtin
+			in.Rev = s.scripts[i].Rev
+			s.scripts[i] = in
+			return in, saveStore(s)
 		}
 	}
-	s.ID = uuid.NewString()
-	s.Builtin = false
-	store = append(store, s)
-	if err := saveLocked(); err != nil {
-		return s, err
-	}
-	return s, nil
+	in.ID = uuid.NewString()
+	in.Builtin = false
+	s.scripts = append(s.scripts, in)
+	return in, saveStore(s)
 }
 
 // Delete 删除自定义脚本；内置脚本不允许删除（只能恢复默认）
-func Delete(id string) error {
+func Delete(ws, id string) error {
 	mu.Lock()
 	defer mu.Unlock()
-	for i, s := range store {
-		if s.ID != id {
+	s, err := store(ws)
+	if err != nil {
+		return err
+	}
+	for i, it := range s.scripts {
+		if it.ID != id {
 			continue
 		}
-		if s.Builtin {
+		if it.Builtin {
 			return fmt.Errorf("内置脚本不能删除，可「恢复默认」")
 		}
-		store = append(store[:i], store[i+1:]...)
-		return saveLocked()
+		s.scripts = append(s.scripts[:i], s.scripts[i+1:]...)
+		return saveStore(s)
 	}
 	return fmt.Errorf("脚本不存在")
 }
 
 // Reset 把内置脚本恢复成出厂内容
-func Reset(id string) (Script, error) {
+func Reset(ws, id string) (Script, error) {
 	for _, d := range builtins() {
 		if d.ID != id {
 			continue
 		}
+		d.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
 		mu.Lock()
-		for i := range store {
-			if store[i].ID == id {
-				d.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
-				store[i] = d
-				mu.Unlock()
-				return d, save()
+		defer mu.Unlock()
+		s, err := store(ws)
+		if err != nil {
+			return d, err
+		}
+		for i := range s.scripts {
+			if s.scripts[i].ID == id {
+				s.scripts[i] = d
+				return d, saveStore(s)
 			}
 		}
-		mu.Unlock()
 		return d, fmt.Errorf("脚本不存在")
 	}
 	return Script{}, fmt.Errorf("只有内置脚本可以恢复默认")

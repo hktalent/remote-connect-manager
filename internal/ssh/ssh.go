@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 	"remote-connect-manager/internal/keys"
 )
@@ -30,7 +31,7 @@ func Dial(conn *config.Connection) (*ssh.Client, error) {
 		var signer ssh.Signer
 		var err error
 		if conn.KeyName != "" {
-			signer, err = keys.LoadSigner(conn.KeyName, conn.Password)
+			signer, err = keys.LoadSigner(conn.Workspace, conn.KeyName, conn.Password)
 		} else if conn.PrivateKey != "" {
 			signer, err = ssh.ParsePrivateKey([]byte(conn.PrivateKey))
 		}
@@ -80,7 +81,7 @@ func HandleSSH(c *gin.Context) {
 	defer func() {
 		log.Printf("[ssh %s] 会话结束 用时=%s 原因=%s", id, time.Since(startedAt).Round(time.Second), closeReason)
 	}()
-	conn, err := config.GetConnectionByID(id)
+	conn, err := config.GetConnectionByID(auth.WorkspaceID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
 		return
@@ -98,7 +99,7 @@ func HandleSSH(c *gin.Context) {
 		var signerErr error
 		if conn.KeyName != "" {
 			// 加密密钥用密码栏作为口令
-			signer, signerErr = keys.LoadSigner(conn.KeyName, conn.Password)
+			signer, signerErr = keys.LoadSigner(conn.Workspace, conn.KeyName, conn.Password)
 		} else if conn.PrivateKey != "" {
 			signer, signerErr = ssh.ParsePrivateKey([]byte(conn.PrivateKey))
 		}

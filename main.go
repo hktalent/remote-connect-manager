@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/chat"
 	"remote-connect-manager/internal/config"
 	"remote-connect-manager/internal/keys"
@@ -19,6 +21,7 @@ import (
 	"remote-connect-manager/internal/netgraph"
 	"remote-connect-manager/internal/rdp"
 	"remote-connect-manager/internal/rdpdrive"
+	"remote-connect-manager/internal/rsh"
 	"remote-connect-manager/internal/screenshot"
 	"remote-connect-manager/internal/scripts"
 	sftpx "remote-connect-manager/internal/sftp"
@@ -65,34 +68,52 @@ func main() {
 	}
 	log.Printf("数据目录: %s", dataDir)
 
-	if err := config.InitDB(filepath.Join(dataDir, "connections.db")); err != nil {
+	if err := config.InitDB(dataDir); err != nil {
 		log.Fatalf("init db: %v", err)
 	}
-	if err := screenshot.Init(filepath.Join(dataDir, "screenshots")); err != nil {
+	if err := screenshot.Init(dataDir); err != nil {
 		log.Fatalf("init screenshot dir: %v", err)
 	}
 	if err := rdpdrive.Ensure(); err != nil {
 		log.Printf("init rdp drive dir: %v", err)
 	}
-	keys.Init(filepath.Join(dataDir, "keys"))
+	keys.Init(dataDir)
+	// 多帐号：帐号库在 data/users.json，数据按工作区隔离在 data/workspaces/<帐号ID>/
+	if err := auth.Init(dataDir); err != nil {
+		log.Fatalf("init auth: %v", err)
+	}
+	auth.SetMigrateHook(func(wsID string) error { return migrateLegacyData(dataDir, wsID) })
 	// Web Netcat：监听端口配置持久化在 data/netcat.json，payload 在 data/netcat-payloads
 	if err := netcat.Init(filepath.Join(dataDir, "netcat.json")); err != nil {
 		log.Fatalf("init netcat: %v", err)
 	}
-	// 应急排查脚本中心：内置脚本 + 用户自定义脚本落在 data/scripts.json
-	if err := scripts.Init(filepath.Join(dataDir, "scripts.json")); err != nil {
+	// 应急排查脚本中心：内置脚本 + 用户自定义脚本按工作区落在 workspaces/<帐号ID>/scripts.json
+	if err := scripts.Init(dataDir); err != nil {
 		log.Fatalf("init scripts: %v", err)
 	}
-	// 启动时自动把 ~/.ssh 下的私钥导入密钥库，供界面选择
-	if imported, skipped, dir := keys.ImportFromSSH(); len(imported) > 0 || len(skipped) > 0 {
-		log.Printf("SSH 密钥扫描 %s: 导入 %d 个 %v, 跳过 %d 个 %v",
-			dir, len(imported), imported, len(skipped), skipped)
+	// 云隧道回连 Shell：本机监听 + cloudflared 隧道 + GitHub Actions 自动建仓
+	if err := rsh.Init(filepath.Join(dataDir, "rsh.json")); err != nil {
+		log.Fatalf("init rsh: %v", err)
+	}
+	// 启动时自动把 ~/.ssh 下的私钥导入管理员工作区，供界面选择
+	if ws := auth.FirstAdminWorkspace(); ws != "" {
+		if imported, skipped, dir := keys.ImportFromSSH(ws); len(imported) > 0 || len(skipped) > 0 {
+			log.Printf("SSH 密钥扫描 %s: 导入 %d 个 %v, 跳过 %d 个 %v",
+				dir, len(imported), imported, len(skipped), skipped)
+		}
+	} else {
+		log.Printf("还没有管理员帐号：请打开页面完成初始化创建")
 	}
 
 	r := gin.Default()
 
-	// API
+	// 登录 / 初始化 / 帐号管理（这几条本身不需要登录）
 	api := r.Group("/api")
+	auth.Register(api)
+
+	// 其余接口一律要求登录；数据读写都按当前帐号的工作区隔离
+	api = api.Group("")
+	api.Use(auth.Middleware())
 	{
 		api.GET("/connections", config.ListConnections)
 		api.GET("/connections/:id", config.GetConnection)
@@ -151,20 +172,24 @@ func main() {
 		api.GET("/rdp-drive/download", rdpdrive.Download)
 	}
 
+	// WebSocket 也需要登录：浏览器会带上会话 Cookie
+	wsRoutes := r.Group("/ws")
+	wsRoutes.Use(auth.Middleware())
+	wsRoutes.GET("/ssh/:id", ssh.HandleSSH)
+	wsRoutes.GET("/vnc/:id", vnc.HandleVNC)
+	wsRoutes.GET("/rdp/:id", rdp.HandleRDP)
+	wsRoutes.GET("/telnet/:id", rdp.HandleGuacamoleTunnel)
+	wsRoutes.GET("/guacamole/:id", rdp.HandleGuacamoleTunnel)
+
 	// Web Netcat（监听端口 / 反弹 shell / 特征应答）
-	netcat.Register(api, r)
+	netcat.Register(api, wsRoutes)
+	// 云隧道回连 Shell（cloudflared + GitHub Actions 反向 bash）
+	rsh.Register(api, wsRoutes)
 	// 应急排查脚本中心（webshell 定位 / 端口进程 / 持久化检查）
 	scripts.Register(api)
 
-	// WebSocket endpoints
-	r.GET("/ws/ssh/:id", ssh.HandleSSH)
-	r.GET("/ws/vnc/:id", vnc.HandleVNC)
-	r.GET("/ws/rdp/:id", rdp.HandleRDP)
-	r.GET("/ws/telnet/:id", rdp.HandleGuacamoleTunnel)
-	r.GET("/ws/guacamole/:id", rdp.HandleGuacamoleTunnel)
-
-	// Screenshot files
-	r.Static("/screenshots", filepath.Join(dataDir, "screenshots"))
+	// Screenshot files：只允许读取「自己工作区里那条连接」的截图
+	r.GET("/screenshots/:file", auth.Middleware(), serveScreenshot)
 
 	// README 插图（随二进制内嵌，离线也能显示）
 	if sub, err := fs.Sub(imgFS, "img"); err == nil {
@@ -242,6 +267,85 @@ func main() {
 	if err := r.Run(":" + port); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// serveScreenshot 受保护的截图读取：文件名形如 <连接ID>_<纳秒>.<扩展名>，
+// 只允许读取当前帐号工作区里存在的连接
+func serveScreenshot(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
+	file := filepath.Base(c.Param("file"))
+	connID := file
+	if i := strings.LastIndex(file, "_"); i > 0 {
+		connID = file[:i]
+	}
+	if _, err := config.GetConnectionByID(ws, connID); err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	path := screenshot.FilePath(ws, file)
+	if _, err := os.Stat(path); err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.File(path)
+}
+
+// migrateLegacyData 首次创建管理员后，把旧版单帐号数据搬进管理员工作区。
+// netcat / rsh 是共享的运行服务，继续留在 data 根目录。
+func migrateLegacyData(dataDir, wsID string) error {
+	wsDir := filepath.Join(dataDir, "workspaces", wsID)
+	if err := os.MkdirAll(wsDir, 0755); err != nil {
+		return err
+	}
+	moveIfMissing := func(src, dst string) error {
+		if _, err := os.Stat(src); err != nil {
+			return nil
+		}
+		if _, err := os.Stat(dst); err == nil {
+			return nil // 已经有新数据，不覆盖
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return err
+		}
+		return os.Rename(src, dst)
+	}
+	moveDir := func(srcDir, dstDir string) error {
+		entries, err := os.ReadDir(srcDir)
+		if err != nil {
+			return nil
+		}
+		if len(entries) == 0 {
+			return nil
+		}
+		if err := os.MkdirAll(dstDir, 0700); err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := moveIfMissing(filepath.Join(srcDir, e.Name()), filepath.Join(dstDir, e.Name())); err != nil {
+				return err
+			}
+		}
+		os.Remove(srcDir)
+		return nil
+	}
+	if err := moveIfMissing(filepath.Join(dataDir, "connections.db"), filepath.Join(wsDir, "connections.db")); err != nil {
+		return err
+	}
+	if err := moveIfMissing(filepath.Join(dataDir, "scripts.json"), filepath.Join(wsDir, "scripts.json")); err != nil {
+		return err
+	}
+	if err := moveDir(filepath.Join(dataDir, "keys"), filepath.Join(wsDir, "keys")); err != nil {
+		return err
+	}
+	if err := moveDir(filepath.Join(dataDir, "screenshots"), filepath.Join(wsDir, "screenshots")); err != nil {
+		return err
+	}
+	log.Printf("旧数据已迁移到管理员工作区 %s", wsDir)
+	// 管理员本机的 ~/.ssh 私钥直接导入，省去手动扫描
+	if imported, _, dir := keys.ImportFromSSH(wsID); len(imported) > 0 {
+		log.Printf("SSH 密钥扫描 %s: 导入 %d 个 %v", dir, len(imported), imported)
+	}
+	return nil
 }
 
 func itoa(n int) string {

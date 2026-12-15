@@ -3,6 +3,9 @@
 # 本机没有 node 时可以用容器跑一次：
 #   docker run --rm -v "$PWD":/src -w /src node:20-bookworm-slim \
 #     bash -c "chmod +x scripts/hktdist.sh && ./scripts/hktdist.sh --force"
+# 拉不动 Docker Hub 时可改 --build-arg DOCKER_CLI_IMAGE=<你的镜像加速地址>/docker:27-cli
+ARG DOCKER_CLI_IMAGE=docker:27-cli
+
 FROM golang:latest AS builder
 
 WORKDIR /app
@@ -23,10 +26,17 @@ RUN if [ ! -f web/hktdist/index.html ]; then \
     fi \
     && CGO_ENABLED=0 GOFLAGS=-mod=vendor go build -o remote-connect-manager .
 
+# docker CLI（只有客户端，不含 dockerd）：云隧道回连的「外部执行」模式用它 docker exec
+# 借用宿主机容器里的 gh / cloudflared。直接从官方镜像取静态二进制，构建期不访问 download.docker.com。
+FROM ${DOCKER_CLI_IMAGE} AS dockercli
+
 # 运行阶段
 FROM debian:bookworm-slim
 
 WORKDIR /app
+
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+RUN docker --version
 
 COPY --from=builder /app/remote-connect-manager /app/remote-connect-manager
 COPY --from=builder /app/web /app/web

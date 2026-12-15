@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/testutil"
 )
 
 func newRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	r.Use(auth.TestUserMiddleware(testutil.TestWorkspace))
 	r.GET("/api/tunnels", List)
 	r.POST("/api/tunnels", Create)
 	r.DELETE("/api/tunnels/:id", Delete)

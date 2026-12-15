@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/testutil"
 )
 
@@ -54,6 +55,7 @@ func TestHandleSSHSendsBinaryFrames(t *testing.T) {
 	id := testutil.RegisterConnection(t, srv)
 
 	r := gin.New()
+	r.Use(auth.TestUserMiddleware(testutil.TestWorkspace))
 	r.GET("/ws/ssh/:id", HandleSSH)
 	httpSrv := httptest.NewServer(r)
 	defer httpSrv.Close()
@@ -110,6 +112,7 @@ func TestHandleSSHTracksCwd(t *testing.T) {
 	id := testutil.RegisterConnection(t, srv)
 
 	r := gin.New()
+	r.Use(auth.TestUserMiddleware(testutil.TestWorkspace))
 	r.GET("/ws/ssh/:id", HandleSSH)
 	httpSrv := httptest.NewServer(r)
 	defer httpSrv.Close()

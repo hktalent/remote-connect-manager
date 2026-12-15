@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 )
 
@@ -19,7 +20,7 @@ var upgrader = websocket.Upgrader{
 
 func HandleVNC(c *gin.Context) {
 	id := c.Param("id")
-	conn, err := config.GetConnectionByID(id)
+	conn, err := config.GetConnectionByID(auth.WorkspaceID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
 		return

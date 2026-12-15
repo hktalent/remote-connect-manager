@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/sftp"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 	sshx "remote-connect-manager/internal/ssh"
 )
@@ -26,7 +27,7 @@ type fileEntry struct {
 }
 
 func withClient(c *gin.Context) (*sftp.Client, io.Closer, bool) {
-	conn, err := config.GetConnectionByID(c.Param("id"))
+	conn, err := config.GetConnectionByID(auth.WorkspaceID(c), c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
 		return nil, nil, false

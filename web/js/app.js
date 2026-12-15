@@ -9,7 +9,19 @@ const typeIcons = { ssh: '🖥', vnc: '🖱', rdp: '🪟' };
 const typeColors = { ssh: '#4f8cff', vnc: '#28a745', rdp: '#ffc107' };
 
 // ====== Init ======
+// 先做登录检查（见 auth.js）：未登录时不加载任何业务数据
 document.addEventListener('DOMContentLoaded', () => {
+  if (window.RCMAuth) {
+    window.RCMAuth.boot(startApp);
+  } else {
+    startApp();
+  }
+});
+
+let appStarted = false;
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
   loadConnections();
   document.getElementById('btn-add').addEventListener('click', () => openConfigModal());
   document.getElementById('btn-keys').addEventListener('click', openKeysModal);
@@ -128,7 +140,7 @@ document.addEventListener('DOMContentLoaded', () => {
   viewer.addEventListener('dragleave', onDragLeave);
   viewer.addEventListener('drop', onDrop);
   document.getElementById('upload-close').addEventListener('click', closeUploadPanel);
-});
+}
 
 // 浏览器菜单或系统复制快捷键触发：把会话里选中的文本写进剪贴板
 function copySessionSelection(e) {
@@ -3214,7 +3226,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 窗口尺寸变化后全部重新适配
   window.addEventListener('resize', () => {
-    ncWindows.forEach((w) => { try { w.fit.fit(); } catch (e) {} });
+    allTermWindows().forEach((w) => { try { w.fit.fit(); } catch (e) {} });
   });
 });
 
@@ -3882,6 +3894,7 @@ function closeNcWindow(sessionId) {
 
 function closeAllNcWindows() {
   Array.from(ncWindows.keys()).forEach(closeNcWindow);
+  Array.from(rshWindows.keys()).forEach(closeRshWindow);
 }
 
 async function killNcTerminal(sessionId) {
@@ -3902,7 +3915,7 @@ function clearMax(win) {
 
 // 放大：铺满可视区；再点一次或双击标题栏还原
 function toggleMaxNcWindow(sessionId) {
-  const win = ncWindows.get(sessionId);
+  const win = ncWindows.get(sessionId) || rshWindows.get(sessionId);
   if (!win) return;
   if (win.maximized) { restoreNcWindow(win); return; }
   win.prev = {
@@ -3937,12 +3950,17 @@ function restoreNcWindow(win) {
 }
 
 function restoreAllMax() {
-  ncWindows.forEach((w) => { if (w.maximized) restoreNcWindow(w); });
+  allTermWindows().forEach((w) => { if (w.maximized) restoreNcWindow(w); });
+}
+
+// 所有浮动终端窗口（Web Netcat + 云回连），平铺 / 层叠 / 计数共用
+function allTermWindows() {
+  return [...ncWindows.values(), ...rshWindows.values()];
 }
 
 // 把窗口排成网格，方便同时盯多个目标
 function tileNcWindows() {
-  const wins = Array.from(ncWindows.values());
+  const wins = allTermWindows();
   if (!wins.length) return;
   restoreAllMax();
   const n = wins.length;
@@ -3974,7 +3992,7 @@ function tileNcWindows() {
 
 // 层叠：斜向叠放，保留标题栏可点
 function cascadeNcWindows() {
-  const wins = Array.from(ncWindows.values());
+  const wins = allTermWindows();
   if (!wins.length) return;
   restoreAllMax();
   const gap = 26;
@@ -3996,7 +4014,7 @@ function cascadeNcWindows() {
 function updateNcWinBar() {
   const bar = document.getElementById('nc-win-bar');
   if (!bar) return;
-  const n = ncWindows.size;
+  const n = allTermWindows().length;
   bar.classList.toggle('hidden', n === 0);
   const cnt = document.getElementById('nc-win-count');
   if (cnt) cnt.textContent = I18N.lang === 'en' ? `${n} window${n > 1 ? 's' : ''}` : `${n} 个窗口`;
@@ -4031,6 +4049,630 @@ async function ncPollSessions() {
 
 setInterval(ncPollSessions, 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) ncPollSessions(); });
+
+// =====================================================================
+// 云隧道回连 Shell（cloudflared + GitHub Actions）
+// 与 Web Netcat 共用浮动窗口样式与工具栏，每个回连一个独立 xterm。
+// =====================================================================
+
+const rshWindows = new Map(); // sessionId -> { el, term, fit, ws, ended }
+let rshZ = 4300;
+let rshWinSeq = 0;
+let rshAutoOpen = true;
+let rshSeen = new Set();
+let rshBaseline = false;
+let rshSessionsCache = [];
+let rshStatusCache = null;
+let rshTimer = null;
+let rshFormLoaded = false;
+const rshEncoder = new TextEncoder();
+
+try { rshAutoOpen = localStorage.getItem('rcm.rshAutoOpen') !== '0'; } catch (e) {}
+
+function rshMsg(text, isErr) {
+  const box = document.getElementById('rsh-msg');
+  if (!box) return;
+  if (!text) { box.classList.add('hidden'); box.textContent = ''; return; }
+  box.textContent = text;
+  box.classList.toggle('err', !!isErr);
+  box.classList.remove('hidden');
+}
+
+function openRshModal() {
+  document.getElementById('rsh-modal').classList.remove('hidden');
+  rshFormLoaded = false;
+  rshMsg('');
+  loadRshStatus(true);
+  if (rshTimer) clearInterval(rshTimer);
+  rshTimer = setInterval(() => {
+    if (document.getElementById('rsh-modal').classList.contains('hidden')) return;
+    loadRshStatus(false);
+  }, 4000);
+}
+
+function closeRshModal() {
+  document.getElementById('rsh-modal').classList.add('hidden');
+  if (rshTimer) { clearInterval(rshTimer); rshTimer = null; }
+}
+
+async function loadRshStatus(fillForm) {
+  try {
+    const [stRes, sessRes] = await Promise.all([
+      fetch('/api/rsh/status'),
+      fetch('/api/rsh/sessions'),
+    ]);
+    const st = await stRes.json();
+    const ss = await sessRes.json();
+    rshStatusCache = st;
+    rshSessionsCache = ss.sessions || [];
+    if (fillForm || !rshFormLoaded) { fillRshForm(st); rshFormLoaded = true; }
+    renderRshStatus(st);
+    renderRshSessions();
+  } catch (e) {
+    rshMsg('状态读取失败：' + e.message, true);
+  }
+}
+
+function fillRshForm(st) {
+  const c = st.config || {};
+  document.getElementById('rsh-host').value = c.hostname || '';
+  document.getElementById('rsh-bind').value = c.bind || '';
+  document.getElementById('rsh-port').value = c.port || '';
+  document.getElementById('rsh-cf-path').value = c.cloudflared_path || '';
+  document.getElementById('rsh-tunnel-cmd').value = c.tunnel_command || '';
+  const exec = c.exec || {};
+  const execMode = document.getElementById('rsh-exec-mode');
+  if (execMode) execMode.value = exec.mode === 'docker' ? 'docker' : 'local';
+  document.getElementById('rsh-exec-container').value = exec.container || '';
+  document.getElementById('rsh-exec-docker').value = exec.docker_path || '';
+  document.getElementById('rsh-auto-start').checked = !!c.auto_start;
+  const autoTunnel = document.getElementById('rsh-auto-tunnel');
+  if (autoTunnel) autoTunnel.checked = c.auto_tunnel !== false;
+  const env = c.env || {};
+  document.getElementById('rsh-env-enabled').checked = env.enabled !== false;
+  document.getElementById('rsh-env-template').value = env.template || (st.defaults && st.defaults.setup_template) || '';
+  const gh = c.github || {};
+  document.getElementById('rsh-gh-owner').value = gh.owner || '';
+  document.getElementById('rsh-gh-repo').value = gh.repo || '';
+  document.getElementById('rsh-gh-vis').value = gh.visibility === 'private' ? 'private' : 'public';
+  document.getElementById('rsh-gh-tag').value = gh.tag_prefix || 'rsh-';
+  const autodel = document.getElementById('rsh-gh-autodelete');
+  if (autodel) autodel.checked = gh.auto_delete !== false;
+  const auto = document.getElementById('rsh-auto-open');
+  if (auto) auto.checked = rshAutoOpen;
+}
+
+function collectRshConfig() {
+  const base = rshStatusCache && rshStatusCache.config ? rshStatusCache.config : {};
+  return {
+    hostname: document.getElementById('rsh-host').value.trim(),
+    bind: document.getElementById('rsh-bind').value.trim(),
+    port: parseInt(document.getElementById('rsh-port').value, 10) || 0,
+    auto_start: document.getElementById('rsh-auto-start').checked,
+    auto_tunnel: document.getElementById('rsh-auto-tunnel').checked,
+    cloudflared_path: document.getElementById('rsh-cf-path').value.trim(),
+    tunnel_command: document.getElementById('rsh-tunnel-cmd').value.trim(),
+    exec: {
+      mode: document.getElementById('rsh-exec-mode').value,
+      container: document.getElementById('rsh-exec-container').value.trim(),
+      docker_path: document.getElementById('rsh-exec-docker').value.trim() || 'docker',
+    },
+    env: {
+      enabled: document.getElementById('rsh-env-enabled').checked,
+      template: document.getElementById('rsh-env-template').value,
+    },
+    github: {
+      owner: document.getElementById('rsh-gh-owner').value.trim(),
+      repo: document.getElementById('rsh-gh-repo').value.trim(),
+      visibility: document.getElementById('rsh-gh-vis').value,
+      tag_prefix: document.getElementById('rsh-gh-tag').value.trim() || 'rsh-',
+      auto_delete: document.getElementById('rsh-gh-autodelete').checked,
+    },
+    last_repo: base.last_repo || '',
+    last_repo_url: base.last_repo_url || '',
+    last_tag: base.last_tag || '',
+  };
+}
+
+async function saveRshConfig(quiet) {
+  try {
+    const res = await fetch('/api/rsh/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(collectRshConfig()),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if (rshStatusCache) rshStatusCache.config = data.config || rshStatusCache.config;
+    if (!quiet) rshMsg('配置已保存');
+    await loadRshStatus(false);
+    return true;
+  } catch (e) {
+    rshMsg('保存失败：' + e.message, true);
+    return false;
+  }
+}
+
+async function rshPost(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+// 一键：监听 -> cloudflared（可用时）-> 建公开临时仓库 -> 写工作流 -> 推 tag 触发回连
+async function rshOneClick() {
+  const btn = document.getElementById('rsh-oneclick');
+  if (btn) btn.disabled = true;
+  rshMsg('已开始一键启动，进度见下方日志…');
+  try {
+    const logEl = document.getElementById('rsh-job-log');
+    if (logEl) { logEl.textContent = ''; logEl.classList.add('hidden'); }
+    try { await rshPost('/api/rsh/job/clear'); } catch (e) { /* 任务运行中不允许清空，忽略 */ }
+    const saved = await saveRshConfig(true);
+    if (!saved) return;
+    await rshPost('/api/rsh/oneclick');
+    rshMsg('已开始一键启动，进度见下方日志…');
+  } catch (e) {
+    rshMsg('一键启动失败：' + e.message, true);
+  } finally {
+    await loadRshStatus(false);
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function rshAction(btn, url, okText) {  if (btn) btn.disabled = true;
+  try {
+    await rshPost(url);
+    if (okText) rshMsg(okText);
+    await loadRshStatus(false);
+  } catch (e) {
+    rshMsg(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function rshRunState(run) {
+  if (!run) return '还没有运行记录';
+  const map = {
+    queued: '排队中', in_progress: '运行中', completed: '已完成',
+    success: '成功', failure: '失败', cancelled: '已取消', skipped: '跳过',
+  };
+  const st = map[run.status] || run.status || '';
+  const cc = map[run.conclusion] || run.conclusion || '';
+  return (st + (cc ? ' / ' + cc : '')).trim();
+}
+
+// 一键任务进度日志：每个阶段一行，状态用符号区分
+function renderRshJob(st) {
+  const el = document.getElementById('rsh-job-log');
+  if (!el) return;
+  const job = st && st.job;
+  if (!job || !job.steps || !job.steps.length) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  const icon = { ok: '✔', running: '…', skip: '-', fail: '✘', pending: '·' };
+  const lines = job.steps.map((s) => `[${s.at || '--:--:--'}] ${icon[s.state] || '·'} ${s.label}${s.detail ? ' → ' + s.detail : ''}`);
+  if (job.running) lines.push(`[进行中] ${job.phase || ''}`.trim());
+  else if (job.finished_at) lines.push(`[${job.finished_at}] 任务结束`);
+  if (job.error) lines.push('错误：' + job.error);
+  el.textContent = lines.join('\n');
+  el.classList.remove('hidden');
+}
+
+function renderRshStatus(st) {
+  renderRshJob(st);
+  const pill = document.getElementById('rsh-pill');
+  if (pill) {
+    if (st.listen_error && !st.listening) {
+      pill.className = 'rsh-pill err';
+      pill.textContent = '监听失败';
+    } else if (st.listening) {
+      pill.className = 'rsh-pill on';
+      pill.textContent = '监听中 ' + (st.address || '');
+    } else {
+      pill.className = 'rsh-pill off';
+      pill.textContent = '未监听';
+    }
+  }
+  const info = document.getElementById('rsh-tunnel-info');
+  if (info) {
+    const t = st.tunnel || {};
+    const gh = st.github || {};
+    info.innerHTML = `
+      <div>监听地址 <b>${escapeHtml(st.address || (st.config ? st.config.bind + ':' + st.config.port : '-'))}</b></div>
+      <div>回连会话 <b>${st.active || 0}</b> 活跃 / ${st.sessions || 0} 总计</div>
+      <div>cloudflared ${t.available ? '<b>可用</b>' : '<b>未找到</b>'}${t.version ? ' <code>' + escapeHtml(t.version) + '</code>' : ''}</div>
+      <div>cloudflared 进程 ${t.running ? '<b>运行中</b> PID ' + t.pid : '<b>未由本程序启动</b>'}</div>
+      <div>命令执行 <b>${escapeHtml((st.exec && st.exec.label) || '本机')}</b></div>
+      <div>GitHub ${gh.available ? (gh.logged_in ? '<b>已登录</b> ' + escapeHtml(gh.account || '') : '<b>未登录</b>') : '<b>未安装 gh</b>'}</div>
+      <div>最近仓库 ${st.config && st.config.last_repo ? '<code>' + escapeHtml(st.config.last_repo) + '</code>' : '-'}</div>
+      <div>最近运行 <b>${escapeHtml(rshRunState(gh.run))}</b></div>`;
+    if (st.listen_error) {
+      info.innerHTML += `<div style="grid-column:1/-1;color:#ff9a94">监听错误：${escapeHtml(st.listen_error)}</div>`;
+    }
+    if (st.exec && st.exec.container_error) {
+      info.innerHTML += `<div style="grid-column:1/-1;color:#ff9a94">外部执行不可用：${escapeHtml(st.exec.container_error)}</div>`;
+    }
+  }
+  const log = document.getElementById('rsh-tunnel-log');
+  if (log) {
+    const text = (st.tunnel && st.tunnel.log) || '';
+    log.textContent = text;
+    log.classList.toggle('hidden', !text);
+  }
+  const ghInfo = document.getElementById('rsh-gh-info');
+  if (ghInfo) {
+    const gh = st.github || {};
+    const cfg = st.config || {};
+    const lines = [];
+    lines.push(`账号 <b>${escapeHtml(gh.account || cfg.github && cfg.github.owner || '-')}</b>`);
+    if (gh.error) lines.push(`<span style="color:#ff9a94">${escapeHtml(gh.error)}</span>`);
+    if (cfg.last_repo) lines.push(`仓库 <code>${escapeHtml(cfg.last_repo)}</code>`);
+    if (cfg.last_tag) lines.push(`tag <code>${escapeHtml(cfg.last_tag)}</code>`);
+    lines.push(`关闭全部终端后自动删除：<b>${cfg.github && cfg.github.auto_delete === false ? '关' : '开'}</b>${cfg.last_repo && !cfg.last_repo_owned ? '（最近仓库非本功能创建，不会删除）' : ''}`);
+    if (gh.run && gh.run.url) {
+      lines.push(`运行 <a href="${escapeHtml(gh.run.url)}" target="_blank" rel="noopener">${escapeHtml(rshRunState(gh.run))}</a>`);
+    }
+    ghInfo.innerHTML = lines.map((x) => `<div>${x}</div>`).join('');
+  }
+  const openBtn = document.getElementById('rsh-gh-open');
+  const actBtn = document.getElementById('rsh-gh-actions');
+  const repoURL = (st.config && st.config.last_repo_url) || (st.github && st.github.repo_url) || '';
+  if (openBtn && actBtn) {
+    openBtn.classList.toggle('hidden', !repoURL);
+    actBtn.classList.toggle('hidden', !repoURL);
+    openBtn.dataset.url = repoURL;
+    actBtn.dataset.url = repoURL ? repoURL + '/actions' : '';
+  }
+  const owner = document.getElementById('rsh-gh-owner');
+  if (owner && st.github && st.github.account && !owner.value) {
+    owner.placeholder = '留空 = ' + st.github.account;
+  }
+  const cnt = document.getElementById('rsh-sess-count');
+  if (cnt) cnt.textContent = `${st.active || 0} 活跃 / ${st.sessions || 0} 总计`;
+}
+
+function renderRshSessions() {
+  const box = document.getElementById('rsh-sess-list');
+  if (!box) return;
+  if (!rshSessionsCache.length) {
+    box.innerHTML = '<div class="nc-empty">还没有回连。运行 GitHub Actions 工作流后会自动出现在这里。</div>';
+    return;
+  }
+  box.innerHTML = rshSessionsCache.map((s) => `
+    <div class="rsh-sess ${s.closed ? 'closed' : ''}" data-id="${escapeHtml(s.id)}">
+      <div class="rsh-sess-main">
+        <div class="rsh-sess-title">${escapeHtml(s.remote || s.id.slice(0, 8))}</div>
+        <div class="rsh-sess-meta">${escapeHtml(s.started_at)} · 收 ${formatSize(s.bytes_in)} / 发 ${formatSize(s.bytes_out)}${s.closed ? ' · 已结束' : (s.attached ? ' · 已连接终端' : ' · 未连接终端')}</div>
+      </div>
+      <div class="rsh-sess-btns">
+        <button data-act="open">打开</button>
+        <button data-act="kill" class="danger" ${s.closed ? 'disabled' : ''}>断开</button>
+      </div>
+    </div>`).join('');
+  box.querySelectorAll('.rsh-sess').forEach((el) => {
+    const id = el.dataset.id;
+    const s = rshSessionsCache.find((x) => x.id === id) || null;
+    el.querySelector('[data-act="open"]').addEventListener('click', () => openRshTerminal(id, { sess: s }));
+    el.querySelector('[data-act="kill"]').addEventListener('click', async () => {
+      if (!confirm('断开这条回连？')) return;
+      try {
+        await fetch(`/api/rsh/sessions/${id}`, { method: 'DELETE' });
+        closeRshWindow(id);
+        await loadRshStatus(false);
+      } catch (e) {
+        rshMsg('断开失败：' + e.message, true);
+      }
+    });
+  });
+}
+
+// ---------------------------------------------------------------------
+// 浮动终端窗口
+// ---------------------------------------------------------------------
+
+function rshCascadePos() {
+  const n = rshWinSeq++ % 8;
+  return { x: 140 + n * 34, y: 90 + n * 30 };
+}
+
+function openRshTerminal(sessionId, opts) {
+  opts = opts || {};
+  rshSeen.add(sessionId);
+  if (rshWindows.has(sessionId)) {
+    const w = rshWindows.get(sessionId);
+    w.el.style.zIndex = ++rshZ;
+    if (!w.ended) w.term.focus();
+    return w;
+  }
+  const s = opts.sess || rshSessionsCache.find((x) => x.id === sessionId) || null;
+  const label = s ? `回连 · ${s.remote}` : `回连 ${sessionId.slice(0, 8)}`;
+  const sub = s ? s.started_at : '';
+
+  const pos = rshCascadePos();
+  const el = document.createElement('div');
+  el.className = 'nc-win rsh-win';
+  const w = Math.max(520, Math.min(980, window.innerWidth - 60));
+  const h = Math.max(300, Math.min(600, window.innerHeight - 120));
+  el.style.left = Math.max(8, Math.min(pos.x, window.innerWidth - w - 8)) + 'px';
+  el.style.top = Math.max(8, Math.min(pos.y, window.innerHeight - h - 8)) + 'px';
+  el.style.width = w + 'px';
+  el.style.height = h + 'px';
+  el.style.zIndex = ++rshZ;
+  el.innerHTML = `
+    <div class="nc-win-head">
+      <span class="nc-win-dot"></span>
+      <span class="nc-win-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+      <span class="nc-win-sub">${escapeHtml(sub)}</span>
+      <span class="nc-win-btns">
+        <button data-act="fit" title="把当前终端行列同步给远端 shell（stty）">⇔</button>
+        <button data-act="max" title="${t('nc.win.max')}">□</button>
+        <button data-act="kill" class="danger">${t('nc.win.kill')}</button>
+        <button data-act="close" title="${t('nc.win.close')}">✕</button>
+      </span>
+    </div>
+    <div class="nc-win-body"></div>`;
+  document.getElementById('nc-windows').appendChild(el);
+
+  const body = el.querySelector('.nc-win-body');
+  const term = new Terminal({
+    cursorBlink: true,
+    fontSize: 13,
+    fontFamily: 'Menlo, Monaco, "Cascadia Code", "Courier New", monospace',
+    theme: { background: '#000000', foreground: '#e6e6e6' },
+    scrollback: 8000,
+    convertEol: false,
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  if (window.CanvasAddon && CanvasAddon.CanvasAddon) {
+    try { term.loadAddon(new CanvasAddon.CanvasAddon()); } catch (e) {}
+  }
+  term.open(body);
+  try { fit.fit(); } catch (e) {}
+
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/rsh/${sessionId}?cols=${term.cols}&rows=${term.rows}`);
+  ws.binaryType = 'arraybuffer';
+
+  const win = { el, term, fit, ws, ended: false, id: sessionId, lastCols: term.cols, lastRows: term.rows };
+  rshWindows.set(sessionId, win);
+
+  const pushSize = (force) => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const cols = term.cols, rows = term.rows;
+    if (!force && cols === win.lastCols && rows === win.lastRows) return;
+    win.lastCols = cols;
+    win.lastRows = rows;
+    ws.send(JSON.stringify({ rcm: 'resize', t: force ? 'force' : 'auto', cols, rows }));
+  };
+
+  ws.onopen = () => {
+    try { fit.fit(); } catch (e) {}
+    win.lastCols = term.cols;
+    win.lastRows = term.rows;
+    if (opts.focus !== false) term.focus();
+  };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === 'string') term.write(ev.data);
+    else term.write(new Uint8Array(ev.data));
+  };
+  ws.onclose = () => {
+    win.ended = true;
+    el.classList.add('ended');
+    term.write(`\r\n\x1b[31m[${I18N.phrase('会话已结束')}]\x1b[0m\r\n`);
+  };
+  ws.onerror = () => term.write('\r\n\x1b[31m[connection error]\x1b[0m\r\n');
+  // 键盘/粘贴作为二进制帧发送；文本帧留给 resize 控制消息
+  term.onData((d) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(rshEncoder.encode(d));
+  });
+
+  // 拖动
+  const head = el.querySelector('.nc-win-head');
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    el.style.zIndex = ++rshZ;
+    const rect = el.getBoundingClientRect();
+    const dx = e.clientX - rect.left;
+    const dy = e.clientY - rect.top;
+    const onMove = (ev) => {
+      el.style.left = Math.max(0, Math.min(window.innerWidth - 220, ev.clientX - dx)) + 'px';
+      el.style.top = Math.max(0, Math.min(window.innerHeight - 90, ev.clientY - dy)) + 'px';
+    };
+    const onUp = () => {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+    };
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+  });
+
+  // 尺寸变化后 fit，并把新行列同步给远端（服务端只在提示符空闲时下发）
+  if (window.ResizeObserver) {
+    let tmo = null;
+    const ro = new ResizeObserver(() => {
+      try { fit.fit(); } catch (e) {}
+      if (tmo) clearTimeout(tmo);
+      tmo = setTimeout(() => pushSize(false), 350);
+    });
+    ro.observe(el);
+    win.ro = ro;
+  }
+
+  el.querySelector('[data-act="close"]').addEventListener('click', () => closeRshWindow(sessionId));
+  el.querySelector('[data-act="kill"]').addEventListener('click', async () => {
+    if (!confirm('断开这条回连？')) return;
+    try { await fetch(`/api/rsh/sessions/${sessionId}`, { method: 'DELETE' }); } catch (e) {}
+    closeRshWindow(sessionId);
+  });
+  el.querySelector('[data-act="max"]').addEventListener('click', () => toggleMaxNcWindow(sessionId));
+  el.querySelector('[data-act="fit"]').addEventListener('click', () => {
+    try { fit.fit(); } catch (e) {}
+    pushSize(true);
+    term.focus();
+  });
+  head.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button')) return;
+    toggleMaxNcWindow(sessionId);
+  });
+  el.addEventListener('pointerdown', () => { el.style.zIndex = ++rshZ; });
+
+  setTimeout(() => { try { fit.fit(); } catch (e) {} }, 80);
+  updateNcWinBar();
+  return win;
+}
+
+function closeRshWindow(sessionId) {
+  const w = rshWindows.get(sessionId);
+  if (!w) return;
+  try { w.ws.close(); } catch (e) {}
+  try { w.term.dispose(); } catch (e) {}
+  try { w.ro && w.ro.disconnect(); } catch (e) {}
+  w.el.remove();
+  rshWindows.delete(sessionId);
+  updateNcWinBar();
+  // 最后一个网页终端关闭 → 自动删除本次创建的临时 GitHub 项目
+  if (rshWindows.size === 0) scheduleRshAutoDelete();
+}
+
+let rshAutoDeleteTimer = null;
+
+function scheduleRshAutoDelete() {
+  if (rshAutoDeleteTimer) clearTimeout(rshAutoDeleteTimer);
+  // 留 2 秒缓冲：避免「关掉马上又弹新终端」时误删
+  rshAutoDeleteTimer = setTimeout(async () => {
+    rshAutoDeleteTimer = null;
+    if (rshWindows.size > 0) return;
+    try {
+      const st = await (await fetch('/api/rsh/status')).json();
+      const cfg = st.config || {};
+      const gh = cfg.github || {};
+      if (gh.auto_delete === false) return;
+      if (!cfg.last_repo || !cfg.last_repo_owned) return;
+      const res = await fetch('/api/rsh/github/repo', { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      rshMsg('已自动删除临时仓库 ' + (data.repo || ''));
+      if (rshStatusCache && rshStatusCache.config) {
+        Object.assign(rshStatusCache.config, {
+          last_repo: '', last_repo_url: '', last_tag: '', last_repo_owned: false,
+        });
+      }
+      const modal = document.getElementById('rsh-modal');
+      if (modal && !modal.classList.contains('hidden')) loadRshStatus(true);
+    } catch (e) {
+      rshMsg('临时仓库自动删除失败：' + e.message, true);
+    }
+  }, 2000);
+}
+
+// 新回连自动弹窗：首次只建立基线，避免刷新页面时把历史会话全弹出来
+async function rshPollSessions() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch('/api/rsh/sessions');
+    const list = (await res.json()).sessions || [];
+    rshSessionsCache = list;
+    if (document.getElementById('rsh-modal').classList.contains('hidden') === false) {
+      renderRshSessions();
+      const cnt = document.getElementById('rsh-sess-count');
+      if (cnt && rshStatusCache) {
+        const active = list.filter((x) => !x.closed).length;
+        cnt.textContent = `${active} 活跃 / ${list.length} 总计`;
+      }
+    }
+    if (!rshBaseline) {
+      list.forEach((s) => rshSeen.add(s.id));
+      rshBaseline = true;
+      return;
+    }
+    if (!rshAutoOpen) {
+      list.forEach((s) => rshSeen.add(s.id));
+      return;
+    }
+    for (const s of list) {
+      if (s.closed || rshSeen.has(s.id)) continue;
+      rshSeen.add(s.id);
+      openRshTerminal(s.id, { focus: false, sess: s });
+    }
+  } catch (e) {
+    /* 网络抖动忽略 */
+  }
+}
+
+setInterval(rshPollSessions, 4000);
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('btn-rsh');
+  if (btn) btn.addEventListener('click', openRshModal);
+  const refresh = document.getElementById('rsh-refresh');
+  if (refresh) refresh.addEventListener('click', () => loadRshStatus(false));
+
+  const save = document.getElementById('rsh-save');
+  if (save) save.addEventListener('click', () => saveRshConfig(false));
+  const envSave = document.getElementById('rsh-env-save');
+  if (envSave) envSave.addEventListener('click', () => saveRshConfig(false));
+
+  const oneClick = document.getElementById('rsh-oneclick');
+  if (oneClick) oneClick.addEventListener('click', rshOneClick);
+  const stopAll = document.getElementById('rsh-stop-all');
+  if (stopAll) stopAll.addEventListener('click', async () => {
+    stopAll.disabled = true;
+    try {
+      const data = await rshPost('/api/rsh/stop');
+      const r = data.result || {};
+      rshMsg([r.listen, r.tunnel].filter(Boolean).join('\n') || '已停止');
+    } catch (e) {
+      rshMsg('停止失败：' + e.message, true);
+    } finally {
+      await loadRshStatus(false);
+      stopAll.disabled = false;
+    }
+  });
+
+  const logClear = document.getElementById('rsh-log-clear');
+  if (logClear) logClear.addEventListener('click', async () => {
+    try {
+      await rshPost('/api/rsh/job/clear');
+      const el = document.getElementById('rsh-job-log');
+      if (el) { el.textContent = ''; el.classList.add('hidden'); }
+      rshMsg('日志已清空');
+    } catch (e) {
+      rshMsg('清空失败：' + e.message, true);
+    }
+  });
+  const ghOpen = document.getElementById('rsh-gh-open');
+  if (ghOpen) ghOpen.addEventListener('click', () => { if (ghOpen.dataset.url) window.open(ghOpen.dataset.url, '_blank'); });
+  const ghActions = document.getElementById('rsh-gh-actions');
+  if (ghActions) ghActions.addEventListener('click', () => { if (ghActions.dataset.url) window.open(ghActions.dataset.url, '_blank'); });
+
+  const auto = document.getElementById('rsh-auto-open');
+  if (auto) {
+    auto.checked = rshAutoOpen;
+    auto.addEventListener('change', () => {
+      rshAutoOpen = auto.checked;
+      try { localStorage.setItem('rcm.rshAutoOpen', rshAutoOpen ? '1' : '0'); } catch (e) {}
+      if (!rshAutoOpen) { rshSeen = new Set(); rshBaseline = false; }
+    });
+  }
+  const latest = document.getElementById('rsh-open-latest');
+  if (latest) {
+    latest.addEventListener('click', () => {
+      const s = rshSessionsCache.find((x) => !x.closed) || rshSessionsCache[0];
+      if (!s) { rshMsg('还没有回连会话', true); return; }
+      openRshTerminal(s.id, { sess: s });
+    });
+  }
+});
 
 // =====================================================================
 // 应急排查脚本中心

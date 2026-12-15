@@ -49,7 +49,7 @@ func TestRunOverSSH(t *testing.T) {
 	srv := testutil.StartSSH(t, execWithStdin)
 	connID := testutil.RegisterConnection(t, srv)
 
-	conn, err := config.GetConnectionByID(connID)
+	conn, err := config.GetConnectionByID(testutil.TestWorkspace, connID)
 	if err != nil {
 		t.Fatalf("get connection: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestRunOverSSH(t *testing.T) {
 func TestRunArgWithSpaces(t *testing.T) {
 	srv := testutil.StartSSH(t, execWithStdin)
 	connID := testutil.RegisterConnection(t, srv)
-	conn, err := config.GetConnectionByID(connID)
+	conn, err := config.GetConnectionByID(testutil.TestWorkspace, connID)
 	if err != nil {
 		t.Fatalf("get connection: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRunRejectsNonSSH(t *testing.T) {
 
 // 内置脚本必须能通过 shell 语法检查（sh -n）
 func TestBuiltinScriptsSyntax(t *testing.T) {
-	for _, s := range List() {
+	for _, s := range builtins() {
 		if s.Shell != "sh" {
 			continue
 		}
@@ -121,13 +121,14 @@ func TestBuiltinScriptsSyntax(t *testing.T) {
 
 // 存储层：新建 / 更新 / 删除 / 内置不可删
 func TestStoreCRUD(t *testing.T) {
-	if err := Init(t.TempDir() + "/scripts.json"); err != nil {
+	if err := Init(t.TempDir()); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if n := len(List()); n != len(builtins()) {
+	ws := "ws-crud"
+	if n := len(List(ws)); n != len(builtins()) {
 		t.Fatalf("expected %d builtins, got %d", len(builtins()), n)
 	}
-	s, err := Upsert(Script{Name: "自定义", Body: "echo hi", Shell: "sh"})
+	s, err := Upsert(ws, Script{Name: "自定义", Body: "echo hi", Shell: "sh"})
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -135,24 +136,28 @@ func TestStoreCRUD(t *testing.T) {
 		t.Fatal("id not assigned")
 	}
 	s.Body = "echo changed"
-	if _, err := Upsert(s); err != nil {
+	if _, err := Upsert(ws, s); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	got, ok := Get(s.ID)
+	got, ok := Get(ws, s.ID)
 	if !ok || got.Body != "echo changed" {
 		t.Fatalf("update not persisted: %+v", got)
 	}
-	if err := Delete(s.ID); err != nil {
+	if err := Delete(ws, s.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, ok := Get(s.ID); ok {
+	if _, ok := Get(ws, s.ID); ok {
 		t.Fatal("script still present after delete")
 	}
-	if err := Delete("webshell-hunt"); err == nil {
+	if err := Delete(ws, "webshell-hunt"); err == nil {
 		t.Fatal("builtin should not be deletable")
 	}
 	// 非法解释器要被拒
-	if _, err := Upsert(Script{Name: "bad", Body: "x", Shell: "ruby"}); err == nil {
+	if _, err := Upsert(ws, Script{Name: "bad", Body: "x", Shell: "ruby"}); err == nil {
 		t.Fatal("expected error for unsupported shell")
+	}
+	// 另一个工作区看不到别人的自定义脚本
+	if _, ok := Get("ws-other", s.ID); ok {
+		t.Fatal("script leaked across workspaces")
 	}
 }

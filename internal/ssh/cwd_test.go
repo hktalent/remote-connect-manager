@@ -180,7 +180,7 @@ func TestCwdFromPrompt(t *testing.T) {
 func TestCwdPrefersPromptOverTracker(t *testing.T) {
 	srv := testutil.StartSSH(t, nil)
 	connID := testutil.RegisterConnection(t, srv)
-	conn, err := config.GetConnectionByID(connID)
+	conn, err := config.GetConnectionByID(testutil.TestWorkspace, connID)
 	if err != nil {
 		t.Fatal(err)
 	}

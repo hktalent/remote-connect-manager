@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/screenshot"
 )
 
@@ -35,33 +36,59 @@ type Connection struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	LastConnect time.Time `json:"last_connect,omitempty"`
+
+	// Workspace 归属工作区：不入库，由 GetConnectionByID 按当前帐号回填，
+	// 这样 ssh/vnc/rdp 等下层只需要 conn 就能找到对应的密钥与截图目录
+	Workspace string `json:"-"`
 }
 
 var (
-	dataFile string
-	mu       sync.RWMutex
+	rootDir string
+	mu      sync.RWMutex
 )
 
-// DataPath 返回当前配置文件路径（同目录下放其他缓存，如 cwd.json）
-func DataPath() string {
-	return dataFile
+// InitDB 指定数据根目录；连接配置按工作区落在
+// <dataDir>/workspaces/<workspaceID>/connections.db
+func InitDB(dataDir string) error {
+	rootDir = dataDir
+	return os.MkdirAll(filepath.Join(dataDir, "workspaces"), 0755)
 }
 
-func InitDB(path string) error {
-	dataFile = path
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+// DataDir 数据根目录（cwd.json 等进程级缓存放在这里）
+func DataDir() string {
+	return rootDir
+}
+
+func wsDir(ws string) string {
+	return filepath.Join(rootDir, "workspaces", ws)
+}
+
+// dataFileFor 返回某工作区的连接配置文件，首次访问时建空库
+func dataFileFor(ws string) (string, error) {
+	if ws == "" {
+		return "", fmt.Errorf("未登录：缺少工作区")
 	}
+	dir := wsDir(ws)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "connections.db")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return os.WriteFile(path, []byte("[]"), 0644)
+		if err := os.WriteFile(path, []byte("[]"), 0644); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	return path, nil
 }
 
-func loadAll() ([]Connection, error) {
+func loadAll(ws string) ([]Connection, error) {
+	path, err := dataFileFor(ws)
+	if err != nil {
+		return nil, err
+	}
 	mu.RLock()
 	defer mu.RUnlock()
-	data, err := os.ReadFile(dataFile)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -69,21 +96,28 @@ func loadAll() ([]Connection, error) {
 	if err := json.Unmarshal(data, &conns); err != nil {
 		return nil, err
 	}
+	for i := range conns {
+		conns[i].Workspace = ws
+	}
 	return conns, nil
 }
 
-func saveAll(conns []Connection) error {
+func saveAll(ws string, conns []Connection) error {
+	path, err := dataFileFor(ws)
+	if err != nil {
+		return err
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	data, err := json.MarshalIndent(conns, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dataFile, data, 0644)
+	return os.WriteFile(path, data, 0644)
 }
 
 func ListConnections(c *gin.Context) {
-	conns, err := loadAll()
+	conns, err := loadAll(auth.WorkspaceID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -100,7 +134,7 @@ func ListConnections(c *gin.Context) {
 
 func GetConnection(c *gin.Context) {
 	id := c.Param("id")
-	conn, err := GetConnectionByID(id)
+	conn, err := GetConnectionByID(auth.WorkspaceID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
@@ -108,13 +142,15 @@ func GetConnection(c *gin.Context) {
 	c.JSON(http.StatusOK, conn)
 }
 
-func GetConnectionByID(id string) (*Connection, error) {
-	conns, err := loadAll()
+// GetConnectionByID 按工作区取连接；跨帐号访问一律视为不存在
+func GetConnectionByID(ws, id string) (*Connection, error) {
+	conns, err := loadAll(ws)
 	if err != nil {
 		return nil, err
 	}
 	for i := range conns {
 		if conns[i].ID == id {
+			conns[i].Workspace = ws
 			return &conns[i], nil
 		}
 	}
@@ -122,6 +158,7 @@ func GetConnectionByID(id string) (*Connection, error) {
 }
 
 func CreateConnection(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	var conn Connection
 	if err := c.ShouldBindJSON(&conn); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -152,13 +189,13 @@ func CreateConnection(c *gin.Context) {
 			conn.Port = 23
 		}
 	}
-	conns, err := loadAll()
+	conns, err := loadAll(ws)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	conns = append(conns, conn)
-	if err := saveAll(conns); err != nil {
+	if err := saveAll(ws, conns); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -166,6 +203,7 @@ func CreateConnection(c *gin.Context) {
 }
 
 func UpdateConnection(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	id := c.Param("id")
 	var conn Connection
 	if err := c.ShouldBindJSON(&conn); err != nil {
@@ -174,7 +212,7 @@ func UpdateConnection(c *gin.Context) {
 	}
 	conn.ID = id
 	conn.UpdatedAt = time.Now()
-	conns, err := loadAll()
+	conns, err := loadAll(ws)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -202,7 +240,7 @@ func UpdateConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := saveAll(conns); err != nil {
+	if err := saveAll(ws, conns); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -225,8 +263,9 @@ func validateAuth(conn *Connection) error {
 }
 
 func DeleteConnection(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	id := c.Param("id")
-	conns, err := loadAll()
+	conns, err := loadAll(ws)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -237,16 +276,16 @@ func DeleteConnection(c *gin.Context) {
 			filtered = append(filtered, c2)
 		}
 	}
-	if err := saveAll(filtered); err != nil {
+	if err := saveAll(ws, filtered); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-// RenameKeyReference 密钥改名后同步更新连接配置中的引用，避免配置指向不存在的密钥
-func RenameKeyReference(oldName, newName string) {
-	conns, err := loadAll()
+// RenameKeyReference 密钥改名后同步更新该工作区连接配置中的引用，避免配置指向不存在的密钥
+func RenameKeyReference(ws, oldName, newName string) {
+	conns, err := loadAll(ws)
 	if err != nil {
 		return
 	}
@@ -258,12 +297,12 @@ func RenameKeyReference(oldName, newName string) {
 		}
 	}
 	if changed {
-		saveAll(conns)
+		_ = saveAll(ws, conns)
 	}
 }
 
-func UpdateScreenshot(id, path string) error {
-	conns, err := loadAll()
+func UpdateScreenshot(ws, id, path string) error {
+	conns, err := loadAll(ws)
 	if err != nil {
 		return err
 	}
@@ -274,12 +313,12 @@ func UpdateScreenshot(id, path string) error {
 			break
 		}
 	}
-	return saveAll(conns)
+	return saveAll(ws, conns)
 }
 
 func GetScreenshotURL(c *gin.Context) {
 	id := c.Param("id")
-	conn, err := GetConnectionByID(id)
+	conn, err := GetConnectionByID(auth.WorkspaceID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
@@ -288,6 +327,7 @@ func GetScreenshotURL(c *gin.Context) {
 }
 
 func UploadScreenshot(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	id := c.Param("id")
 	var body struct {
 		Data string `json:"data"`
@@ -296,19 +336,19 @@ func UploadScreenshot(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	path, err := saveScreenshot(id, body.Data)
+	path, err := saveScreenshot(ws, id, body.Data)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if err := UpdateScreenshot(id, path); err != nil {
+	if err := UpdateScreenshot(ws, id, path); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"screenshot": path})
 }
 
-func saveScreenshot(id, data string) (string, error) {
+func saveScreenshot(ws, id, data string) (string, error) {
 	// 前端可能提交 png 或 jpeg 的 data URL，统一交由 screenshot 包解析
-	return screenshot.SaveScreenshotData(id, data)
+	return screenshot.SaveScreenshotData(ws, id, data)
 }

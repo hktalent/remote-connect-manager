@@ -97,11 +97,11 @@ func SetCwd(id, dir string) {
 // GetCwd 读取某条连接当前目录
 // cwdCachePath 最后目录的落盘位置（与连接配置同目录），重启后仍能还原
 func cwdCachePath() string {
-	p := config.DataPath()
-	if p == "" {
+	dir := config.DataDir()
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(p), "cwd.json")
+	return filepath.Join(dir, "cwd.json")
 }
 
 var lastLoadOnce sync.Once

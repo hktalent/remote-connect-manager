@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 	"remote-connect-manager/internal/scripts"
 )
@@ -87,7 +88,7 @@ echo "@@END"
 
 // Handle GET /api/ssh/:id/netgraph
 func Handle(c *gin.Context) {
-	conn, err := config.GetConnectionByID(c.Param("id"))
+	conn, err := config.GetConnectionByID(auth.WorkspaceID(c), c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "连接不存在"})
 		return

@@ -16,6 +16,8 @@ services:
       - "1389:1389"
       - "8090:8090"
       - "1099:1099"
+      # 云隧道回连 Shell：与 data/rsh.json 里的监听端口一致（默认 4433）
+      - "4433:4433"
     environment:
       - PORT=8080
       # RDP 走 guacd 服务
@@ -23,6 +25,9 @@ services:
       # LDAP/JNDI 种子配置里的 javaCodeBase 主机：目标机能访问到的本机地址（局域网 IP 或域名）
       - NETCAT_PUBLIC_HOST=${NETCAT_PUBLIC_HOST:-127.0.0.1}
     volumes:
+      # gh / cloudflared 通过 docker exec 在宿主机容器里执行时需要：docker CLI + socket。
+      # 不需要「外部执行」模式时可以删掉这一行（风险自负：挂载后容器拥有宿主 docker 控制权）。
+      - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/app/data
       # RDP 共享盘落地目录：与 guacd 共用，供浏览器下载
       - ./data/rdp-drive:/tmp/rcm-drive

@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 )
 
@@ -22,14 +23,14 @@ func Register(api *gin.RouterGroup) {
 	}
 }
 
-// ListAPI 列出全部脚本
+// ListAPI 列出当前帐号工作区的全部脚本
 func ListAPI(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"scripts": List()})
+	c.JSON(http.StatusOK, gin.H{"scripts": List(auth.WorkspaceID(c))})
 }
 
 // GetAPI 取单个脚本
 func GetAPI(c *gin.Context) {
-	s, ok := Get(c.Param("id"))
+	s, ok := Get(auth.WorkspaceID(c), c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "脚本不存在"})
 		return
@@ -45,7 +46,7 @@ func CreateAPI(c *gin.Context) {
 		return
 	}
 	s.ID = ""
-	out, err := Upsert(s)
+	out, err := Upsert(auth.WorkspaceID(c), s)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -55,17 +56,18 @@ func CreateAPI(c *gin.Context) {
 
 // UpdateAPI 修改脚本
 func UpdateAPI(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	var s Script
 	if err := c.ShouldBindJSON(&s); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	s.ID = c.Param("id")
-	if _, ok := Get(s.ID); !ok {
+	if _, ok := Get(ws, s.ID); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "脚本不存在"})
 		return
 	}
-	out, err := Upsert(s)
+	out, err := Upsert(ws, s)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -75,7 +77,7 @@ func UpdateAPI(c *gin.Context) {
 
 // DeleteAPI 删除自定义脚本
 func DeleteAPI(c *gin.Context) {
-	if err := Delete(c.Param("id")); err != nil {
+	if err := Delete(auth.WorkspaceID(c), c.Param("id")); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -84,7 +86,7 @@ func DeleteAPI(c *gin.Context) {
 
 // ResetAPI 内置脚本恢复默认
 func ResetAPI(c *gin.Context) {
-	s, err := Reset(c.Param("id"))
+	s, err := Reset(auth.WorkspaceID(c), c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -94,6 +96,7 @@ func ResetAPI(c *gin.Context) {
 
 // RunAPI 在指定连接上执行脚本
 func RunAPI(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
 	var req struct {
 		ConnectionID string `json:"connection_id"`
 		Arg          string `json:"arg"`
@@ -106,12 +109,12 @@ func RunAPI(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择要执行的连接"})
 		return
 	}
-	s, ok := Get(c.Param("id"))
+	s, ok := Get(ws, c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "脚本不存在"})
 		return
 	}
-	conn, err := config.GetConnectionByID(req.ConnectionID)
+	conn, err := config.GetConnectionByID(ws, req.ConnectionID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "连接不存在"})
 		return

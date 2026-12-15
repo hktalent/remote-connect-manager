@@ -191,6 +191,9 @@ func ServeSFTP(t *testing.T) SessionHandler {
 	}
 }
 
+// TestWorkspace 测试用工作区 ID
+const TestWorkspace = "test"
+
 // RegisterConnection 写入一个指向测试 SSH 服务端的连接，并初始化 config 存储
 func RegisterConnection(t *testing.T, srv *Server) string {
 	t.Helper()
@@ -214,11 +217,16 @@ func RegisterConnection(t *testing.T, srv *Server) string {
 	if err != nil {
 		t.Fatalf("marshal connections: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "connections.json")
+	root := t.TempDir()
+	wsDir := filepath.Join(root, "workspaces", TestWorkspace)
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatalf("mkdir workspace: %v", err)
+	}
+	path := filepath.Join(wsDir, "connections.db")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatalf("write connections: %v", err)
 	}
-	if err := config.InitDB(path); err != nil {
+	if err := config.InitDB(root); err != nil {
 		t.Fatalf("init config: %v", err)
 	}
 	return id

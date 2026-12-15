@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/config"
 )
 
@@ -47,7 +48,7 @@ func HandleRDP(c *gin.Context) {
 // 之后双向透传绘制/事件指令。
 func HandleGuacamoleTunnel(c *gin.Context) {
 	id := c.Param("id")
-	conn, err := config.GetConnectionByID(id)
+	conn, err := config.GetConnectionByID(auth.WorkspaceID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
 		return

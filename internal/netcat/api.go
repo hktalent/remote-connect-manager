@@ -15,8 +15,8 @@ var upgrader = websocket.Upgrader{
 	WriteBufferSize: 4096,
 }
 
-// Register 挂载 Web Netcat 相关路由
-func Register(api *gin.RouterGroup, r *gin.Engine) {
+// Register 挂载 Web Netcat 相关路由；wsRoutes 是已带鉴权的 /ws 分组
+func Register(api *gin.RouterGroup, wsRoutes gin.IRoutes) {
 	g := api.Group("/netcat")
 	{
 		g.GET("/listeners", ListListeners)
@@ -37,7 +37,7 @@ func Register(api *gin.RouterGroup, r *gin.Engine) {
 		g.DELETE("/payloads/:name", DeletePayloadAPI)
 	}
 	// 浏览器终端：/ws/netcat/<session_id>
-	r.GET("/ws/netcat/:id", HandleWS)
+	wsRoutes.GET("/netcat/:id", HandleWS)
 }
 
 // ListListeners 返回全部监听（含运行状态）
