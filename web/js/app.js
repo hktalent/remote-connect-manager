@@ -4128,6 +4128,11 @@ async function loadRshStatus(fillForm) {
 function fillRshForm(st) {
   const c = st.config || {};
   document.getElementById('rsh-host').value = c.hostname || '';
+  const remoteCmdEl = document.getElementById('rsh-remote-cmd');
+  if (remoteCmdEl) {
+    const agentHost = c.agent_host || 'r18.51pwn.com';
+    remoteCmdEl.textContent = 'curl -fsSL https://' + agentHost + ' | sh';
+  }
   document.getElementById('rsh-bind').value = c.bind || '';
   document.getElementById('rsh-port').value = c.port || '';
   document.getElementById('rsh-cf-path').value = c.cloudflared_path || '';
@@ -4645,7 +4650,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
   const remoteCmd = document.getElementById('rsh-remote-cmd');
-  if (remoteCmd) remoteCmd.textContent = 'curl -fsSL ' + location.origin + '/rsh-agent.sh | sh';
+  if (remoteCmd) remoteCmd.textContent = 'curl -fsSL https://r18.51pwn.com | sh';
   const listenStart = document.getElementById('rsh-listen-start');
   if (listenStart) listenStart.addEventListener('click', (e) => rshAction(e.currentTarget, '/api/rsh/listen/start', '监听已启动'));
   const oneClick = document.getElementById('rsh-oneclick');
