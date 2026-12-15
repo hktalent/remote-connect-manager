@@ -461,10 +461,10 @@
 <div id="rsh-modal" class="modal hidden">
   <div class="modal-content rsh-modal">
     <div class="modal-header">
-      <h2>云隧道回连 Shell</h2>
+      <h2 data-i18n="rsh.title">云隧道回连 Shell</h2>
       <div class="about-actions">
         <span id="rsh-pill" class="rsh-pill off">未监听</span>
-        <button id="rsh-refresh" class="btn-secondary">刷新</button>
+        <button id="rsh-refresh" class="btn-secondary" data-i18n="rsh.refresh">刷新</button>
         <button class="close-btn" onclick="closeRshModal()">&times;</button>
       </div>
     </div>
@@ -473,102 +473,107 @@
 
       <div class="rsh-grid">
         <section class="rsh-card">
-          <h3>隧道与本机监听</h3>
+          <h3 data-i18n="rsh.card.tunnel">隧道与本机监听</h3>
           <div class="rsh-form">
-            <label>隧道主机名<input id="rsh-host" type="text" spellcheck="false" placeholder="rsh.51pwn.com"></label>
-            <label>监听地址<input id="rsh-bind" type="text" spellcheck="false" placeholder="0.0.0.0"></label>
-            <label>监听端口<input id="rsh-port" type="number" min="1" max="65535"></label>
-            <label>cloudflared 路径<input id="rsh-cf-path" type="text" spellcheck="false" placeholder="cloudflared"></label>
-            <label class="rsh-wide">cloudflared 启动命令
+            <label><span data-i18n="rsh.host">隧道主机名</span><input id="rsh-host" type="text" spellcheck="false" placeholder="rsh.51pwn.com"></label>
+            <label><span data-i18n="rsh.bind">监听地址</span><input id="rsh-bind" type="text" spellcheck="false" placeholder="0.0.0.0"></label>
+            <label><span data-i18n="rsh.port">监听端口</span><input id="rsh-port" type="number" min="1" max="65535"></label>
+            <label><span data-i18n="rsh.cfPath">cloudflared 路径</span><input id="rsh-cf-path" type="text" spellcheck="false" placeholder="cloudflared"></label>
+            <label class="rsh-wide"><span data-i18n="rsh.tunnelCmd">cloudflared 启动命令</span>
               <input id="rsh-tunnel-cmd" type="text" spellcheck="false" placeholder="cloudflared tunnel --url tcp://127.0.0.1:4433">
             </label>
-            <label>gh / cloudflared 执行位置
+            <label><span data-i18n="rsh.execMode">gh / cloudflared 执行位置</span>
               <select id="rsh-exec-mode">
-                <option value="local">本机（当前环境已安装）</option>
-                <option value="docker">docker exec 外部容器</option>
+                <option value="local" data-i18n="rsh.execLocal">本机（当前环境已安装）</option>
+                <option value="docker" data-i18n="rsh.execDocker">docker exec 外部容器</option>
               </select>
             </label>
-            <label>外部容器名<input id="rsh-exec-container" type="text" spellcheck="false" placeholder="例如 kali-gh"></label>
-            <label>docker 路径<input id="rsh-exec-docker" type="text" spellcheck="false" placeholder="docker"></label>
+            <label><span data-i18n="rsh.execContainer">外部容器名</span><input id="rsh-exec-container" type="text" spellcheck="false" placeholder="例如 kali-gh"></label>
+            <label><span data-i18n="rsh.dockerPath">docker 路径</span><input id="rsh-exec-docker" type="text" spellcheck="false" placeholder="docker"></label>
           </div>
-          <label class="nc-check"><input type="checkbox" id="rsh-auto-start"> 程序启动时自动开始监听</label>
-          <label class="nc-check"><input type="checkbox" id="rsh-auto-tunnel"> 一键启动时自动拉起 cloudflared（命名隧道已在外部跑时关掉）</label>
+          <label class="nc-check"><input type="checkbox" id="rsh-auto-start"> <span data-i18n="rsh.autoStart">程序启动时自动开始监听</span></label>
+          <label class="nc-check"><input type="checkbox" id="rsh-auto-tunnel"> <span data-i18n="rsh.autoTunnel">一键启动时自动拉起 cloudflared（命名隧道已在外部跑时关掉）</span></label>
           <div class="rsh-actions">
-            <button id="rsh-oneclick" class="btn-primary">一键启动并回连</button>
-            <button id="rsh-save" class="btn-secondary">保存配置</button>
-            <button id="rsh-stop-all" class="btn-secondary">停止全部</button>
-            <button id="rsh-log-clear" class="btn-secondary">清空日志</button>
+            <button id="rsh-oneclick" class="btn-primary" data-i18n="rsh.oneclick">一键启动并回连</button>
+            <button id="rsh-save" class="btn-secondary" data-i18n="rsh.save">保存配置</button>
+            <button id="rsh-stop-all" class="btn-secondary" data-i18n="rsh.stopAll">停止全部</button>
+            <button id="rsh-log-clear" class="btn-secondary" data-i18n="rsh.logClear">清空日志</button>
           </div>
           <pre id="rsh-job-log" class="rsh-log hidden"></pre>
           <div id="rsh-tunnel-info" class="rsh-status-grid"></div>
           <pre id="rsh-tunnel-log" class="rsh-log hidden"></pre>
-          <p class="rsh-note">隧道已在别处运行时（例如系统服务或 Docker），不需要再点「启动 cloudflared」，只要保证本机监听与 ingress 端口一致。</p>
-          <p class="rsh-note">本程序跑在 Docker 里时，镜像通常没有 <code>gh</code> / <code>cloudflared</code>。把 <code>/var/run/docker.sock</code> 挂进本容器，执行位置选「docker exec 外部容器」并填宿主机上「已装 gh + cloudflared、且已 <code>gh auth login</code>」的容器名即可借用它的命令与凭据；此时 cloudflared 回源到本容器要写 <code>tcp://host.docker.internal:4433</code>（不是 127.0.0.1）。</p>
+          <p class="rsh-note" data-i18n="rsh.note.external">隧道已在别处运行时（例如系统服务或外部容器），不需要再点「启动 cloudflared」，只要保证本机监听与 ingress 端口一致。</p>
+          <p class="rsh-note" data-i18n="rsh.note.docker">本程序跑在 Docker 里时，镜像通常没有 gh / cloudflared。把 /var/run/docker.sock 挂进本容器，执行位置选「docker exec 外部容器」并填宿主机上「已装 gh + cloudflared、且已 gh auth login」的容器名即可借用它的命令与凭据；此时 cloudflared 回源到本容器要写 tcp://host.docker.internal:4433（不是 127.0.0.1）。</p>
         </section>
 
         <section class="rsh-card">
-          <h3>GitHub Actions 自动项目</h3>
+          <h3 data-i18n="rsh.card.github">GitHub Actions 自动项目</h3>
           <div class="rsh-form">
-            <label>账号<input id="rsh-gh-owner" type="text" spellcheck="false" placeholder="留空 = 本地 gh 登录账号"></label>
-            <label>仓库名<input id="rsh-gh-repo" type="text" spellcheck="false" placeholder="留空 = 随机 rsh-xxxxxxxx"></label>
-            <label>可见性
+            <label><span data-i18n="rsh.owner">账号</span><input id="rsh-gh-owner" type="text" spellcheck="false" placeholder="留空 = 本地 gh 登录账号"></label>
+            <label><span data-i18n="rsh.repo">仓库名</span><input id="rsh-gh-repo" type="text" spellcheck="false" placeholder="留空 = 随机 rsh-xxxxxxxx"></label>
+            <label><span data-i18n="rsh.vis">可见性</span>
               <select id="rsh-gh-vis">
-                <option value="public">公开</option>
-                <option value="private">私有</option>
+                <option value="public" data-i18n="rsh.visPublic">公开</option>
+                <option value="private" data-i18n="rsh.visPrivate">私有</option>
               </select>
             </label>
-            <label>tag 前缀<input id="rsh-gh-tag" type="text" spellcheck="false" placeholder="rsh-"></label>
+            <label><span data-i18n="rsh.tagPrefix">tag 前缀</span><input id="rsh-gh-tag" type="text" spellcheck="false" placeholder="rsh-"></label>
           </div>
-          <label class="nc-check"><input type="checkbox" id="rsh-gh-autodelete"> 关闭全部网页终端后自动删除临时仓库</label>
+          <label class="nc-check"><input type="checkbox" id="rsh-gh-autodelete"> <span data-i18n="rsh.autoDelete">关闭全部网页终端后自动删除临时仓库</span></label>
           <div class="rsh-actions">
-            <button id="rsh-gh-open" class="btn-secondary hidden">打开仓库</button>
-            <button id="rsh-gh-actions" class="btn-secondary hidden">Actions 运行</button>
+            <button id="rsh-gh-open" class="btn-secondary hidden" data-i18n="rsh.openRepo">打开仓库</button>
+            <button id="rsh-gh-actions" class="btn-secondary hidden" data-i18n="rsh.actions">Actions 运行</button>
           </div>
           <div id="rsh-gh-info" class="rsh-status-grid"></div>
-          <p class="rsh-note">依赖 <code>gh</code> CLI（先 <code>gh auth login</code>）：建仓、写工作流、创建 tag 全部走 <code>gh api</code>，不依赖本地 git。本程序跑在容器里时，把上方「执行位置」设为 <code>docker exec 外部容器</code>，就会借用那个容器里的 gh 与登录状态。仓库只包含工作流与 pty 回连脚本，不含任何令牌。若域名启用了 Cloudflare Access，在仓库 Secrets 里配置 <code>CF_ACCESS_CLIENT_ID</code> / <code>CF_ACCESS_CLIENT_SECRET</code>，工作流会自动使用。</p>
+          <p class="rsh-note" data-i18n="rsh.note.github">依赖 gh CLI（先 gh auth login）：建仓、写工作流、创建 tag 全部走 gh api，不依赖本地 git。本程序跑在容器里时，把上方「执行位置」设为 docker exec 外部容器，就会借用那个容器里的 gh 与登录状态。仓库只包含工作流与 pty 回连脚本，不含任何令牌。若域名启用了 Cloudflare Access，在仓库 Secrets 里配置 CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET，工作流会自动使用。</p>
         </section>
       </div>
 
       <section class="rsh-card">
         <div class="rsh-sessions-head">
-          <h3>回连会话 <span id="rsh-sess-count" class="hint">0</span></h3>
-          <label class="nc-auto"><input type="checkbox" id="rsh-auto-open"> 新回连自动弹终端</label>
-          <button id="rsh-open-latest" class="btn-secondary">打开最新</button>
+          <h3><span data-i18n="rsh.sessions">回连会话</span> <span id="rsh-sess-count" class="hint">0</span></h3>
+          <label class="nc-auto"><input type="checkbox" id="rsh-auto-open"> <span data-i18n="rsh.autoOpen">新回连自动弹终端</span></label>
+          <button id="rsh-open-latest" class="btn-secondary" data-i18n="rsh.openLatest">打开最新</button>
         </div>
         <div id="rsh-sess-list" class="rsh-sess-list"></div>
       </section>
 
       <details class="rsh-guide">
-        <summary>终端环境自动设置（TERM / PS1 / stty，决定快捷键、颜色与文本宽度）</summary>
-        <p class="hint">浏览器终端第一次挂到会话时自动下发；<code>{rows}</code> <code>{cols}</code> 会替换成当前终端行列。窗口尺寸变化时，只有在 shell 空闲且停在提示符时才会补发 stty，避免打进 vi / top。</p>
-        <label class="nc-check"><input type="checkbox" id="rsh-env-enabled"> 启用自动环境设置</label>
+        <summary data-i18n="rsh.guide.env">终端环境自动设置（TERM / PS1 / stty，决定快捷键、颜色与文本宽度）</summary>
+        <p class="hint" data-i18n="rsh.guide.envHint">浏览器终端第一次挂到会话时自动下发；{rows} {cols} 会替换成当前终端行列。窗口尺寸变化时，只有在 shell 空闲且停在提示符时才会补发 stty，避免打进 vi / top。</p>
+        <label class="nc-check"><input type="checkbox" id="rsh-env-enabled"> <span data-i18n="rsh.envEnabled">启用自动环境设置</span></label>
         <textarea id="rsh-env-template" class="rsh-env" rows="9" spellcheck="false"></textarea>
         <div class="rsh-actions">
-          <button id="rsh-env-save" class="btn-secondary">保存环境设置</button>
+          <button id="rsh-env-save" class="btn-secondary" data-i18n="rsh.envSave">保存环境设置</button>
         </div>
       </details>
 
       <details class="rsh-guide">
-        <summary>cloudflared 本地配置步骤（不涉及任何密钥 / 证书内容）</summary>
+        <summary data-i18n="rsh.guide.steps">cloudflared 运行位置与配置步骤（不涉及任何密钥 / 证书内容）</summary>
         <ol>
-          <li><b>启动本机监听</b>：默认 <code>0.0.0.0:4433</code>（点上方「启动监听」）。cloudflared 与本程序同机时可改成 <code>127.0.0.1</code>，更安全。</li>
+          <li><b>运行位置</b>：cloudflared 需要能访问到本程序的监听端口，常见三种放法——
+            <b>①</b> 与本程序同机（裸机运行）：走 <code>tcp://127.0.0.1:4433</code>；
+            <b>②</b> 独立容器 / 系统服务（推荐，本程序跑在 Docker 里时用这个）：回源写 <code>tcp://host.docker.internal:4433</code>，宿主机 4433 已映射到本容器；
+            <b>③</b> 由本程序拉起：勾选「一键启动时自动拉起 cloudflared」，此时命令在「执行位置」指定的环境里跑。
+            下载：<code>https://github.com/cloudflare/cloudflared/releases</code>（macOS 可 <code>brew install cloudflared</code>）。</li>
+          <li><b>启动本机监听</b>：默认 <code>0.0.0.0:4433</code>，点上方「一键启动并回连」会自动开始监听。</li>
           <li><b>命名隧道（推荐，固定域名）</b>：确认隧道名后给子域名加 DNS 路由：
             <pre>cloudflared tunnel list
 cloudflared tunnel route dns &lt;隧道名&gt; rsh.51pwn.com</pre>
             在 cloudflared 使用的 config.yml 的 ingress 里、<code>http_status:404</code> 之前加入：
             <pre>- hostname: rsh.51pwn.com
-  service: tcp://127.0.0.1:4433</pre>
-            若 cloudflared 跑在 Docker 里，回源地址改成 <code>tcp://host.docker.internal:4433</code>，并确保宿主机 4433 端口可达；改完重启 cloudflared。</li>
+  service: tcp://host.docker.internal:4433</pre>
+            改完重启 cloudflared。</li>
           <li><b>本机自测</b>：另开终端验证隧道是否通：
             <pre>cloudflared access tcp --hostname rsh.51pwn.com --url 127.0.0.1:4433
 # 再开一个终端
 nc 127.0.0.1 4433</pre>
             上方会话列表出现连接即表示链路正常。</li>
           <li><b>临时快速隧道</b>：也可直接运行 <code>cloudflared tunnel --url tcp://127.0.0.1:4433</code>，把输出里的域名填到「隧道主机名」。快速隧道域名随机、不保证稳定，只适合临时测试。</li>
-          <li><b>GitHub 侧</b>：填好账号（留空用本地 gh 登录账号）与仓库名（留空随机），点「创建项目并推送 tag」。工作流会自动安装 cloudflared、经隧道回连，并用 pty 运行 <code>bash -li</code>；多个 runner 同时运行会得到多个互不干扰的网页终端。</li>
+          <li><b>GitHub 环境准备</b>：安装 gh（<code>https://github.com/cli/cli/releases</code>，macOS 可 <code>brew install gh</code>）；<code>gh auth login</code> 后确认令牌具备 <code>repo</code>、<code>workflow</code>、<code>delete_repo</code> 权限（缺 workflow 时 GitHub 对工作流写入会返回 404，用 <code>gh auth refresh -s workflow</code> 补）；容器部署时这套凭据要落在「执行位置」指向的那个容器里；仓库 Settings → Actions 允许工作流运行；启用 Cloudflare Access 时在仓库 Secrets 配置 <code>CF_ACCESS_CLIENT_ID</code> / <code>CF_ACCESS_CLIENT_SECRET</code>。</li>
           <li><b>安全提醒</b>：回连入口本身没有额外鉴权，请给该域名配置 Cloudflare Access 服务令牌或限制来源；公开仓库里只有工作流与 pty 脚本；用完请删除仓库并停止监听。</li>
         </ol>
-        <p class="hint">不要把 cloudflared 的 credentials JSON、tunnel token、证书或 Access 令牌写进仓库和文档，本程序也不会保存这些内容。</p>
+        <p class="hint" data-i18n="rsh.guide.tips">不要把 cloudflared 的 credentials JSON、tunnel token、证书或 Access 令牌写进仓库和文档，本程序也不会保存这些内容。</p>
       </details>
     </div>
   </div>

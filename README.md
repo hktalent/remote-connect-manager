@@ -269,7 +269,12 @@ Map a public hostname (default `rsh.51pwn.com`) to a local listening port throug
 
 **Local cloudflared setup (no secrets involved)**
 
-1. Start the local listener in the panel (default `0.0.0.0:4433`; use `127.0.0.1` when cloudflared runs on the same host).
+1. Start the local listener in the panel (default `0.0.0.0:4433`; use `127.0.0.1` when cloudflared runs on the same host). **Where cloudflared runs** (pick one; all must reach that port):
+   - **Same host as this app** (bare metal): origin `tcp://127.0.0.1:4433`;
+   - **Separate container or system service** (recommended; the `51pwn-cloudflared` container used in this document is this case): origin `tcp://host.docker.internal:4433`, since host port 4433 is published to this container;
+   - **Started by this app**: tick “Start cloudflared on one-click”; the command runs in the environment selected under “Where gh / cloudflared run” (this host or an external container via docker exec).
+
+   Download: <https://github.com/cloudflare/cloudflared/releases> (`brew install cloudflared` on macOS).
 2. Route DNS for a named tunnel: `cloudflared tunnel route dns <tunnel-name> rsh.51pwn.com`, then add this ingress entry before `http_status:404` in `config.yml`:
 
    ```yaml
@@ -281,7 +286,9 @@ Map a public hostname (default `rsh.51pwn.com`) to a local listening port throug
 3. Self-test: `cloudflared access tcp --hostname rsh.51pwn.com --url 127.0.0.1:4433`, then `nc 127.0.0.1 4433` in another terminal.
 4. For a quick throwaway test, `cloudflared tunnel --url tcp://127.0.0.1:4433` also works; put the printed hostname back into the panel (quick tunnels are random and not guaranteed stable).
 
-**GitHub side**: fill in the account / repo (leave blank for a random name) and click “Create repo & push tag”. The workflow installs cloudflared, dials back through the tunnel and runs the pty agent; multiple runners produce multiple isolated web terminals. If Cloudflare Access protects the hostname, add `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as repository secrets.
+**GitHub prerequisites**: install gh (<https://github.com/cli/cli/releases>, `brew install gh` on macOS) → `gh auth login` → make sure the token carries `repo`, `workflow` and `delete_repo` (without `workflow` GitHub answers 404 on workflow writes; fix with `gh auth refresh -s workflow`, and in container deployments sync the refreshed token into the container selected under “Where gh / cloudflared run”: `gh auth token | docker exec -i <container> gh auth login --with-token`) → allow workflows under the repo's Settings → Actions → add `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as repo secrets when Cloudflare Access is enabled.
+
+**GitHub side**: fill in the account / repo (leave blank for a random name) and click “One-click start & connect”. The workflow installs cloudflared, dials back through the tunnel and runs the pty agent; multiple runners produce multiple isolated web terminals.
 
 **Temporary repo cleanup**: tick “delete the temporary repo after all web terminals are closed” and the last terminal closing triggers a GitHub API call that deletes that temporary project — only repos created by this feature and recorded as such are touched, never your other repos. The temporary repo only contains `.github/workflows/*` and the pty agent script, with no tokens, certificates or tunnel credentials.
 
