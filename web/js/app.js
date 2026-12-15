@@ -3800,9 +3800,9 @@ function openNcTerminal(sessionId, opts) {
 
   const win = { el, term, fit, ws, ended: false, id: sessionId };
   ncWindows.set(sessionId, win);
-  attachCleanBtn(el.querySelector('.nc-win-body'), () => (
+  attachCleanBtn(el.querySelector('.nc-win-btns'), () => (
     ws.readyState === WebSocket.OPEN ? { ws } : null
-  ));
+  ), { mode: 'head' });
 
   // 只有「新会话」才给焦点，避免批量回连时抢焦点
   ws.onopen = () => {
@@ -4388,7 +4388,7 @@ function renderRshSessions() {
     const s = rshSessionsCache.find((x) => x.id === id) || null;
     el.querySelector('[data-act="open"]').addEventListener('click', () => openRshTerminal(id, { sess: s }));
     el.querySelector('[data-act="kill"]').addEventListener('click', async () => {
-      if (!confirm('断开这条回连？')) return;
+      // 断开不需要二次确认
       try {
         await fetch(`/api/rsh/sessions/${id}`, { method: 'DELETE' });
         closeRshWindow(id);
@@ -4470,9 +4470,9 @@ function openRshTerminal(sessionId, opts) {
 
   const win = { el, term, fit, ws, ended: false, id: sessionId, lastCols: term.cols, lastRows: term.rows };
   rshWindows.set(sessionId, win);
-  attachCleanBtn(body, () => (
+  attachCleanBtn(el.querySelector('.nc-win-btns'), () => (
     ws.readyState === WebSocket.OPEN ? { ws } : null
-  ));
+  ), { mode: 'head' });
 
   const pushSize = (force) => {
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -4538,7 +4538,7 @@ function openRshTerminal(sessionId, opts) {
 
   el.querySelector('[data-act="close"]').addEventListener('click', () => closeRshWindow(sessionId));
   el.querySelector('[data-act="kill"]').addEventListener('click', async () => {
-    if (!confirm('断开这条回连？')) return;
+    // 断开不需要二次确认
     try { await fetch(`/api/rsh/sessions/${sessionId}`, { method: 'DELETE' }); } catch (e) {}
     closeRshWindow(sessionId);
   });
@@ -4729,14 +4729,33 @@ const CLEAN_SCRIPT_ID = 'clean-traces';
 let pushScriptTarget = null;
 
 // 在任意终端容器右上角挂一个「清理痕迹」按钮
-function attachCleanBtn(container, getTarget) {
-  if (!container || container.querySelector('.term-clean-btn')) return;
+function attachCleanBtn(container, getTarget, opts) {
+  if (!container) return;
+  const mode = (opts && opts.mode) || 'overlay';
+  if (mode === 'head') {
+    if (container.querySelector('[data-act="clean"]')) return;
+    const hb = document.createElement('button');
+    hb.type = 'button';
+    hb.dataset.act = 'clean';
+    hb.title = '一键推送「清理登录痕迹」脚本（可在线编辑后执行）';
+    hb.textContent = '清理';
+    hb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = getTarget();
+      if (!t) { alert('当前终端已断开，请重新打开终端后再试'); return; }
+      openPushScript(t);
+    });
+    container.appendChild(hb);
+    return;
+  }
+  if (container.querySelector('.term-clean-btn')) return;
   try { container.style.position = 'relative'; } catch (e) {}
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'term-clean-btn';
   btn.textContent = '清理痕迹';
   btn.title = '一键推送「清理登录痕迹」脚本（可在线编辑后执行）';
+  btn.style.zIndex = '9999';
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     const t = getTarget();
