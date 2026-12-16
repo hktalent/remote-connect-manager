@@ -4751,7 +4751,11 @@ function attachCleanBtn(container, getTarget, opts) {
     return;
   }
   if (container.querySelector('.term-clean-btn')) return;
-  try { container.style.position = 'relative'; } catch (e) {}
+  // 只在容器本身是 static 时才补 relative 让按钮有定位上下文；
+  // #terminal 本身是 position:absolute + inset:8px 撑满舞台，改成 relative 会让终端缩成默认 80x24 的一小块
+  try {
+    if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+  } catch (e) {}
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'term-clean-btn';
