@@ -242,6 +242,7 @@ body::before {
 }
 /* 键盘聚焦卡片：与悬停同样的光影，另加高亮焦点环 */
 .card:focus { outline: none; }
+.card:focus,
 .card:focus-visible {
   outline: none;
   transform: translateY(-6px) scale(1.012);
@@ -252,9 +253,13 @@ body::before {
     0 0 46px rgba(var(--accent-rgb), 0.45),
     inset 0 0 26px rgba(var(--accent-rgb), 0.1);
 }
+.card:focus::before,
+.card:focus::after,
 .card:focus-visible::before,
 .card:focus-visible::after { opacity: 1; }
+.card:focus .card-bg,
 .card:focus-visible .card-bg { transform: scale(1.07); filter: brightness(1.12) saturate(1.12); }
+.card.no-screenshot:focus .card-bg::after,
 .card.no-screenshot:focus-visible .card-bg::after {
   color: rgb(var(--accent-rgb));
   text-shadow: 0 0 26px rgba(var(--accent-rgb), 0.7);
@@ -2273,8 +2278,10 @@ a:focus-visible {
   .ng-chip,
   .auth-card { transition: none !important; animation: none !important; }
   .card:hover,
+  .card:focus,
   .card:focus-visible,
   .card:hover .card-bg,
+  .card:focus .card-bg,
   .card:focus-visible .card-bg,
   .btn-primary:hover,
   .btn-secondary:hover,

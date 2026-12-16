@@ -275,6 +275,20 @@ function renderCards() {
   renderNcCards(grid);
   // 重新渲染后保持当前数字筛选状态
   applyCardFilter(cardFilter);
+  // 页面加载完成后默认聚焦第一张卡片，方便直接键盘操作
+  focusFirstCardOnLoad();
+}
+
+let initialCardFocused = false;
+function focusFirstCardOnLoad() {
+  if (initialCardFocused || cardFilter) return;
+  const auth = document.getElementById('auth-overlay');
+  if (auth && !auth.classList.contains('hidden')) return;
+  if (document.querySelector('.modal:not(.hidden)')) return;
+  const card = document.querySelector('#card-grid .card:not(.card-filtered-out)');
+  if (!card) return;
+  initialCardFocused = true;
+  card.focus({ preventScroll: true });
 }
 
 // 每个 Netcat 监听也是一张卡片：点卡片进监听详情，可直接开终端
