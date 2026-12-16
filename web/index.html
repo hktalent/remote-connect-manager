@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.title">远程连接管理器</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<link rel="stylesheet" href="/css/style.css?v=20261215g">
+<link rel="stylesheet" href="/css/style.css?v=20261215h">
 </head>
 <body>
 <div id="app">
@@ -19,9 +19,15 @@
       <button id="btn-keys" class="btn-secondary" data-i18n="top.keys">密钥管理</button>
       <button id="btn-users" class="btn-secondary hidden" data-i18n="top.users">帐号管理</button>
       <span id="user-chip" class="user-chip hidden"><span id="user-name"></span></span>
-      <button id="btn-logout" class="btn-secondary hidden" data-i18n="top.logout">退出</button>
       <button id="btn-lang" class="btn-secondary" title="Language / 语言">EN</button>
       <button id="btn-about" class="btn-secondary" data-i18n="top.about">关于</button>
+      <button id="btn-logout" class="btn-secondary btn-icon hidden" data-i18n-title="top.logout" aria-label="退出" title="退出">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+      </button>
     </div>
   </header>
 

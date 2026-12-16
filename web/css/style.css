@@ -53,6 +53,17 @@ body {
 }
 .btn-secondary:hover { background: #353b4d; }
 
+/* 纯图标按钮（如顶栏退出）：方形、图标居中 */
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.btn-icon svg { display: block; }
+
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
