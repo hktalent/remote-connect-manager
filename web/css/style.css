@@ -43,19 +43,24 @@ body::before {
 .actions { display: flex; gap: 10px; }
 
 .btn-primary {
-  background: #4f8cff;
+  background: linear-gradient(135deg, #3f7dff 0%, #6aabff 50%, #4f8cff 100%);
+  background-size: 200% 200%;
+  background-position: 0% 50%;
   color: white;
   border: none;
   padding: 8px 16px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 14px;
-  transition: background 0.2s, box-shadow 0.25s ease, transform 0.15s ease, border-color 0.2s;
+  --fx-rgb: 79, 140, 255;
+  transition: background-position 0.35s ease, box-shadow 0.25s ease, transform 0.15s ease, filter 0.25s ease, text-shadow 0.25s ease;
 }
 .btn-primary:hover {
-  background: #5a98ff;
-  transform: translateY(-1px);
-  box-shadow: 0 0 0 1px rgba(140, 195, 255, 0.55), 0 6px 20px rgba(79, 140, 255, 0.45), 0 0 26px rgba(79, 140, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  background-position: 100% 50%;
+  filter: brightness(1.08);
+  transform: translateY(-2px);
+  text-shadow: 0 0 12px rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 0 1px rgba(160, 210, 255, 0.65), 0 8px 24px rgba(79, 140, 255, 0.55), 0 0 34px rgba(79, 140, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 .btn-primary:active {
   transform: translateY(0) scale(0.97);
@@ -70,14 +75,17 @@ body::before {
   border-radius: 6px;
   cursor: pointer;
   font-size: 14px;
-  transition: background 0.2s, box-shadow 0.25s ease, transform 0.15s ease, border-color 0.2s, color 0.2s;
+  --fx-rgb: 79, 140, 255;
+  transition: background 0.25s ease, box-shadow 0.25s ease, transform 0.15s ease, border-color 0.2s, color 0.2s, text-shadow 0.25s ease, filter 0.25s ease;
 }
 .btn-secondary:hover {
-  background: #353b4d;
-  border-color: #5b7fd6;
+  background: linear-gradient(135deg, #2b3752 0%, #3a4f80 50%, #2b3752 100%);
+  border-color: #7aabff;
   color: #fff;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 20px rgba(79, 140, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transform: translateY(-2px);
+  text-shadow: 0 0 12px rgba(130, 185, 255, 0.85);
+  filter: brightness(1.08);
+  box-shadow: 0 0 0 1px rgba(130, 185, 255, 0.5), 0 8px 22px rgba(0, 0, 0, 0.45), 0 0 28px rgba(79, 140, 255, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 .btn-secondary:active {
   transform: translateY(0) scale(0.97);
@@ -756,8 +764,43 @@ body::before {
 .app-footer nav,
 .app-footer .foot-links,
 .app-footer .foot-extras { display: flex; gap: 16px; flex-wrap: wrap; }
-.app-footer a { color: #9fb3d1; text-decoration: none; }
-.app-footer a:hover { color: #4f8cff; text-decoration: underline; }
+.app-footer a {
+  position: relative;
+  display: inline-block;
+  color: #9fb3d1;
+  text-decoration: none;
+  padding: 1px 2px;
+  border-radius: 4px;
+  transition: color 0.25s ease, text-shadow 0.25s ease, transform 0.2s ease;
+}
+/* 悬停时从中间向两侧展开的霓虹渐变下划线 */
+.app-footer a::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  right: 50%;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #4f8cff, #22d3ee, #a855f7, #4f8cff);
+  background-size: 200% 100%;
+  box-shadow: 0 0 10px rgba(79, 140, 255, 0.95), 0 0 22px rgba(34, 211, 238, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: left 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), right 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
+}
+.app-footer a:hover {
+  color: #eaf3ff;
+  text-decoration: none;
+  transform: translateY(-1px);
+  text-shadow: 0 0 10px rgba(110, 175, 255, 0.95), 0 0 24px rgba(79, 140, 255, 0.55);
+}
+.app-footer a:hover::after {
+  left: 0;
+  right: 0;
+  opacity: 1;
+  animation: rcmLinkFlow 1.5s linear infinite;
+}
 
 /* 关于 / README 弹窗 */
 .about-actions { display: flex; align-items: center; gap: 10px; }
@@ -782,8 +825,22 @@ body::before {
 }
 .markdown-body pre { background: #0f1419; padding: 12px; border-radius: 6px; overflow-x: auto; margin: 10px 0; }
 .markdown-body pre code { background: none; padding: 0; }
-.markdown-body a { color: #4f8cff; text-decoration: none; }
-.markdown-body a:hover { text-decoration: underline; }
+.markdown-body a {
+  color: #6ba6ff;
+  text-decoration: none;
+  padding-bottom: 1px;
+  background-image: linear-gradient(90deg, #4f8cff, #22d3ee, #a855f7);
+  background-repeat: no-repeat;
+  background-size: 0% 1.5px;
+  background-position: 0 100%;
+  transition: color 0.25s ease, text-shadow 0.25s ease, background-size 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.markdown-body a:hover {
+  color: #b9d7ff;
+  text-decoration: none;
+  background-size: 100% 1.5px;
+  text-shadow: 0 0 10px rgba(100, 170, 255, 0.95), 0 0 22px rgba(79, 140, 255, 0.55);
+}
 .markdown-body img { max-width: 100%; border-radius: 6px; }
 .markdown-body table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
 .markdown-body th, .markdown-body td { border: 1px solid #2a3040; padding: 6px 10px; text-align: left; }
@@ -854,7 +911,18 @@ body::before {
 .sftp-row .name.drag-out { cursor: grab; }
 .sftp-row .name.drag-out:active { cursor: grabbing; }
 .sftp-row .meta { color: #8892a6; font-size: 12px; }
-.sftp-row a { color: #4f8cff; text-decoration: none; margin-right: 8px; }
+.sftp-row a {
+  color: #6ba6ff;
+  text-decoration: none;
+  margin-right: 8px;
+  border-radius: 4px;
+  transition: color 0.2s ease, text-shadow 0.25s ease, background 0.2s ease;
+}
+.sftp-row a:hover {
+  color: #c6e0ff;
+  text-shadow: 0 0 10px rgba(100, 170, 255, 0.95), 0 0 20px rgba(79, 140, 255, 0.55);
+  background: rgba(79, 140, 255, 0.12);
+}
 .sftp-row button {
   background: none;
   border: none;
@@ -1563,7 +1631,18 @@ body::before {
   background: #12161b; border-bottom: 1px solid #262c34;
 }
 .hkt-head-actions { display: flex; align-items: center; gap: 10px; }
-.hkt-head-actions a { color: #7cb3ff; text-decoration: none; font-size: 14px; }
+.hkt-head-actions a {
+  color: #7cb3ff;
+  text-decoration: none;
+  font-size: 14px;
+  border-radius: 4px;
+  transition: color 0.2s ease, text-shadow 0.25s ease, transform 0.2s ease;
+}
+.hkt-head-actions a:hover {
+  color: #e2f0ff;
+  transform: translateY(-1px);
+  text-shadow: 0 0 10px rgba(110, 175, 255, 0.95), 0 0 24px rgba(79, 140, 255, 0.6);
+}
 .hkt-close {
   background: none; border: none; color: #9aa5b1; font-size: 18px;
   line-height: 1; cursor: pointer; padding: 0 2px;
@@ -2012,18 +2091,148 @@ body.hkt-dragging { cursor: col-resize; user-select: none; }
 
 .user-actions .danger { color: #ff8a95; border-color: rgba(220, 53, 69, 0.5); }
 
+/* ====== 按钮 / 链接悬停光影特效 ====== */
+button {
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.25s ease, transform 0.15s ease, filter 0.2s ease, text-shadow 0.2s ease;
+}
+/* 为扫光与流光描边建立定位上下文，并声明每类按钮的发光色 */
+button:not(:disabled),
+a.btn-primary,
+a.btn-secondary {
+  position: relative;
+  overflow: hidden;
+  --fx-rgb: 79, 140, 255;
+}
+button.danger,
+.btn-secondary.danger,
+.icon-btn.danger { --fx-rgb: 255, 92, 108; }
+
+/* 悬停流光描边：白蓝高光沿按钮边框循环流动 */
+button:not(:disabled)::before,
+a.btn-primary::before,
+a.btn-secondary::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(110deg,
+    rgba(var(--fx-rgb), 0.12) 0%,
+    rgba(var(--fx-rgb), 0.95) 22%,
+    #ffffff 35%,
+    rgba(var(--fx-rgb), 0.95) 48%,
+    rgba(var(--fx-rgb), 0.12) 70%,
+    rgba(var(--fx-rgb), 0.95) 100%);
+  background-size: 300% 100%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transition: opacity 0.25s ease;
+  animation: rcmBorderFlow 2.4s linear infinite;
+}
+button:not(:disabled):hover::before,
+a.btn-primary:hover::before,
+a.btn-secondary:hover::before { opacity: 1; }
+
+/* 悬停扫光：一道斜向高光掠过按钮表面 */
+button:not(:disabled)::after,
+a.btn-primary::after,
+a.btn-secondary::after {
+  content: "";
+  position: absolute;
+  top: -60%;
+  bottom: -60%;
+  left: -80%;
+  width: 50%;
+  background: linear-gradient(100deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.16) 35%,
+    rgba(255, 255, 255, 0.6) 50%,
+    rgba(255, 255, 255, 0.16) 65%,
+    transparent 100%);
+  transform: skewX(-22deg);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+button:not(:disabled):hover::after,
+a.btn-primary:hover::after,
+a.btn-secondary:hover::after {
+  animation: rcmSheen 0.85s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+/* 悬停呼吸光晕：所有可用按钮（含文字/图标小按钮） */
+button:not(:disabled):hover,
+a.btn-primary:hover,
+a.btn-secondary:hover {
+  animation: rcmHoverPulse 1.8s ease-in-out infinite;
+}
+:where(button:not(:disabled)):hover {
+  text-shadow: 0 0 10px rgba(var(--fx-rgb), 0.72);
+  filter: brightness(1.08);
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid rgba(var(--fx-rgb, 79, 140, 255), 0.9);
+  outline-offset: 2px;
+}
+
+@keyframes rcmBorderFlow {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 300% 50%; }
+}
+@keyframes rcmSheen {
+  0% { left: -80%; opacity: 0; }
+  20% { opacity: 1; }
+  100% { left: 140%; opacity: 0; }
+}
+@keyframes rcmHoverPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(var(--fx-rgb), 0.55),
+      0 0 14px rgba(var(--fx-rgb), 0.5),
+      0 0 32px rgba(var(--fx-rgb), 0.3),
+      0 8px 22px rgba(0, 0, 0, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(var(--fx-rgb), 0.95),
+      0 0 24px rgba(var(--fx-rgb), 0.85),
+      0 0 56px rgba(var(--fx-rgb), 0.55),
+      0 8px 26px rgba(0, 0, 0, 0.5);
+  }
+}
+@keyframes rcmLinkFlow {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
 /* 用户偏好减少动态效果时关闭悬停位移与过渡 */
 @media (prefers-reduced-motion: reduce) {
   .card,
   .card-bg,
   .card::before,
   .card::after,
-  .btn-primary,
-  .btn-secondary,
+  button,
+  button::before,
+  button::after,
+  a.btn-primary,
+  a.btn-secondary,
+  a.btn-primary::before,
+  a.btn-primary::after,
+  a.btn-secondary::before,
+  a.btn-secondary::after,
+  .app-footer a,
+  .app-footer a::after,
+  .markdown-body a,
   .icon-btn,
   .nc-item,
   .ng-chip,
-  .auth-card { transition: none !important; }
+  .auth-card { transition: none !important; animation: none !important; }
   .card:hover,
   .card:hover .card-bg,
   .btn-primary:hover,
@@ -2031,4 +2240,7 @@ body.hkt-dragging { cursor: col-resize; user-select: none; }
   .icon-btn:hover,
   .nc-item:hover,
   .ng-chip:hover { transform: none !important; }
+  button:not(:disabled)::after,
+  a.btn-primary::after,
+  a.btn-secondary::after { display: none !important; }
 }
