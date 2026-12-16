@@ -5441,3 +5441,29 @@ document.addEventListener('DOMContentLoaded', () => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); snipSave(); }
   });
 });
+
+// 鼠标跟随光影：更新页面环境光坐标（--px/--py）与卡片聚光/描边坐标（--mx/--my）
+(function initPointerGlow() {
+  const root = document.documentElement;
+  let raf = 0;
+  let pending = null;
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    pending = e;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const ev = pending;
+      pending = null;
+      if (!ev) return;
+      root.style.setProperty('--px', ev.clientX + 'px');
+      root.style.setProperty('--py', ev.clientY + 'px');
+      const card = ev.target instanceof Element ? ev.target.closest('.card') : null;
+      if (card) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', (ev.clientX - r.left) + 'px');
+        card.style.setProperty('--my', (ev.clientY - r.top) + 'px');
+      }
+    });
+  }, { passive: true });
+})();

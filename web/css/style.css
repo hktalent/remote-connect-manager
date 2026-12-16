@@ -9,6 +9,17 @@ body {
   padding-bottom: 48px;
 }
 
+/* 页面背景的鼠标跟随环境光（--px/--py 由 app.js 更新） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(620px circle at var(--px, 50%) var(--py, -10%), rgba(79, 140, 255, 0.1), rgba(79, 140, 255, 0.04) 40%, transparent 70%);
+}
+#app { position: relative; z-index: 1; }
+
 .topbar {
   display: flex;
   justify-content: space-between;
@@ -39,8 +50,17 @@ body {
   border-radius: 6px;
   cursor: pointer;
   font-size: 14px;
+  transition: background 0.2s, box-shadow 0.25s ease, transform 0.15s ease, border-color 0.2s;
 }
-.btn-primary:hover { background: #3a7aef; }
+.btn-primary:hover {
+  background: #5a98ff;
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px rgba(140, 195, 255, 0.55), 0 6px 20px rgba(79, 140, 255, 0.45), 0 0 26px rgba(79, 140, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.btn-primary:active {
+  transform: translateY(0) scale(0.97);
+  box-shadow: 0 2px 10px rgba(79, 140, 255, 0.35);
+}
 
 .btn-secondary {
   background: #2a3040;
@@ -50,8 +70,19 @@ body {
   border-radius: 6px;
   cursor: pointer;
   font-size: 14px;
+  transition: background 0.2s, box-shadow 0.25s ease, transform 0.15s ease, border-color 0.2s, color 0.2s;
 }
-.btn-secondary:hover { background: #353b4d; }
+.btn-secondary:hover {
+  background: #353b4d;
+  border-color: #5b7fd6;
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 20px rgba(79, 140, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.btn-secondary:active {
+  transform: translateY(0) scale(0.97);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
 
 /* 纯图标按钮（如顶栏退出）：方形、图标居中 */
 .btn-icon {
@@ -79,17 +110,73 @@ body {
   background: #1a1f2e;
   border: 1px solid #2a3040;
   cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
+  /* 鼠标跟随光斑的坐标（由 app.js 的 pointermove 更新），默认居中 */
+  --mx: 50%;
+  --my: 50%;
+  --accent-rgb: 79, 140, 255;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.35s ease, border-color 0.35s ease;
+  will-change: transform;
 }
 .card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  transform: translateY(-6px) scale(1.012);
+  border-color: rgba(var(--accent-rgb), 0.6);
+  box-shadow:
+    0 0 0 1px rgba(var(--accent-rgb), 0.3),
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 0 42px rgba(var(--accent-rgb), 0.3),
+    inset 0 0 26px rgba(var(--accent-rgb), 0.08);
 }
+/* 鼠标跟随聚光灯光斑 */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(220px circle at var(--mx) var(--my), rgba(var(--accent-rgb), 0.34), rgba(var(--accent-rgb), 0.1) 45%, transparent 70%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+  z-index: 2;
+}
+/* 跟随鼠标的高亮渐变描边（mask 只保留 1.5px 边框） */
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background:
+    radial-gradient(200px circle at var(--mx) var(--my), rgba(var(--accent-rgb), 1), rgba(var(--accent-rgb), 0.45) 40%, transparent 72%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+  z-index: 3;
+}
+.card:hover::before,
+.card:hover::after { opacity: 1; }
+/* 内容压在光影层之上 */
+.card-info,
+.card-type-badge,
+.card-btns { z-index: 4; }
 
 /* 该连接有存活会话（含已最小化） */
 .card.live {
-  border-color: #4f8cff;
-  box-shadow: 0 0 0 1px #4f8cff, 0 8px 24px rgba(79,140,255,0.25);
+  border-color: rgb(var(--accent-rgb));
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb)), 0 8px 24px rgba(var(--accent-rgb), 0.25);
+}
+.card.live:hover {
+  border-color: rgb(var(--accent-rgb));
+  box-shadow:
+    0 0 0 1px rgb(var(--accent-rgb)),
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 0 48px rgba(var(--accent-rgb), 0.5),
+    inset 0 0 26px rgba(var(--accent-rgb), 0.1);
 }
 .card.live .card-type-badge::after {
   content: ' · 运行中';
@@ -103,6 +190,11 @@ body {
   background-position: center;
   background-color: #1a1f2e;
   opacity: 0.85;
+  transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.35s ease;
+}
+.card:hover .card-bg {
+  transform: scale(1.07);
+  filter: brightness(1.12) saturate(1.12);
 }
 .card.no-screenshot .card-bg {
   display: flex;
@@ -114,6 +206,11 @@ body {
   content: attr(data-type-icon);
   font-size: 64px;
   color: #3a4050;
+  transition: color 0.35s ease, text-shadow 0.35s ease;
+}
+.card.no-screenshot:hover .card-bg::after {
+  color: rgb(var(--accent-rgb));
+  text-shadow: 0 0 26px rgba(var(--accent-rgb), 0.7);
 }
 
 .card-overlay {
@@ -179,9 +276,20 @@ body {
   justify-content: center;
   font-size: 14px;
   backdrop-filter: blur(4px);
+  transition: background 0.2s, box-shadow 0.25s ease, transform 0.15s ease, color 0.2s;
 }
-.icon-btn:hover { background: rgba(0,0,0,0.8); }
-.icon-btn.danger:hover { background: rgba(220,53,69,0.8); }
+.icon-btn:hover {
+  background: rgba(0,0,0,0.8);
+  color: #cfe2ff;
+  transform: scale(1.1);
+  box-shadow: 0 0 0 1px rgba(120, 175, 255, 0.45), 0 0 16px rgba(79, 140, 255, 0.5);
+}
+.icon-btn:active { transform: scale(0.94); }
+.icon-btn.danger:hover {
+  background: rgba(220,53,69,0.85);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(255, 120, 130, 0.55), 0 0 16px rgba(220, 53, 69, 0.6);
+}
 
 /* Modal */
 .modal {
@@ -301,9 +409,18 @@ body {
 #conn-nc-rules .nc-rule { margin-bottom: 10px; }
 
 /* 监听卡片（Web Netcat） */
+.card.nc-card { --accent-rgb: 34, 211, 238; }
 .card.nc-card .card-type-badge { color: #22d3ee; }
 .card.nc-card .card-bg::after { color: #1f6d7a; }
 .card.nc-card.live { border-color: #22d3ee; box-shadow: 0 0 0 1px #22d3ee, 0 8px 24px rgba(34,211,238,0.18); }
+.card.nc-card.live:hover {
+  border-color: #22d3ee;
+  box-shadow:
+    0 0 0 1px #22d3ee,
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 0 48px rgba(34, 211, 238, 0.45),
+    inset 0 0 26px rgba(34, 211, 238, 0.1);
+}
 .card.nc-card.live .card-type-badge::after { content: ' · 监听中'; color: #34d399; }
 
 .hint { font-size: 11px; color: #6a7080; margin-top: 4px; }
@@ -404,7 +521,8 @@ body {
   padding: 5px 10px;
   border-bottom: 1px solid #1f2634;
 }
-.history-row:hover { background: #1c2331; }
+.history-row { transition: background 0.15s ease, box-shadow 0.2s ease; }
+.history-row:hover { background: #1c2331; box-shadow: inset 2px 0 0 rgba(79, 140, 255, 0.6); }
 .history-cmd {
   flex: 1;
   min-width: 0;
@@ -714,7 +832,8 @@ body {
   border-bottom: 1px solid #1f2534;
   font-size: 13px;
 }
-.sftp-row:hover { background: #161b28; }
+.sftp-row { transition: background 0.15s ease, box-shadow 0.2s ease; }
+.sftp-row:hover { background: #161b28; box-shadow: inset 2px 0 0 rgba(79, 140, 255, 0.6); }
 .sftp-row.selected { background: #1a2438; }
 .sftp-row .sftp-check { accent-color: #4f8cff; cursor: pointer; margin: 0; }
 .sftp-head {
@@ -896,9 +1015,14 @@ body {
   padding: 10px 12px;
   cursor: pointer;
   background: #161b26;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.25s ease, transform 0.2s ease;
 }
-.nc-item:hover { border-color: #3a4558; background: #1b2231; }
+.nc-item:hover {
+  border-color: #3a4558;
+  background: #1b2231;
+  box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.18), 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 18px rgba(79, 140, 255, 0.14);
+  transform: translateY(-1px);
+}
 .nc-item.selected { border-color: #4f8cff; background: #1a2438; }
 .nc-item.running { box-shadow: inset 3px 0 0 #34d399; }
 .nc-item .nc-item-title {
@@ -1580,7 +1704,11 @@ body.hkt-dragging { cursor: col-resize; user-select: none; }
   background: #12161f; border: 1px solid #242c38; border-radius: 7px;
   cursor: pointer;
 }
-.snip-item:hover { border-color: #3a4a63; background: #151b26; }
+.snip-item:hover {
+  border-color: #4a6aa0;
+  background: #151b26;
+  box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.2), 0 0 18px rgba(79, 140, 255, 0.18);
+}
 .snip-main { flex: 1; min-width: 0; }
 .snip-name { font-size: 12.5px; color: #e6edf3; font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .snip-name .chip {
@@ -1719,8 +1847,14 @@ body.hkt-dragging { cursor: col-resize; user-select: none; }
   padding: 3px 8px; border-radius: 999px;
   border: 1px solid #263044; background: rgba(13, 18, 26, .88);
   color: #a9b8cf; font-size: 10.5px; cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease, box-shadow 0.25s ease, transform 0.15s ease;
 }
-.ng-chip:hover { border-color: #3a4a67; color: #d3dff2; }
+.ng-chip:hover {
+  border-color: #5b7fd6;
+  color: #e4efff;
+  box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.25), 0 0 18px rgba(79, 140, 255, 0.3);
+  transform: translateY(-1px);
+}
 .ng-chip.on { border-color: #4f8cff; background: #1b2942; color: #e2ecff; }
 .ng-chip i { font-style: normal; color: #6f8098; }
 
@@ -1779,7 +1913,12 @@ body.hkt-dragging { cursor: col-resize; user-select: none; }
   border: 1px solid #2a3040;
   border-radius: 12px;
   padding: 26px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 42px rgba(79, 140, 255, 0.12);
+  transition: box-shadow 0.35s ease, border-color 0.35s ease;
+}
+.auth-card:hover {
+  border-color: rgba(79, 140, 255, 0.45);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 60px rgba(79, 140, 255, 0.22);
 }
 
 .auth-card h2 { font-size: 20px; margin-bottom: 6px; }
@@ -1872,3 +2011,24 @@ body.hkt-dragging { cursor: col-resize; user-select: none; }
 .user-actions button { padding: 5px 10px; font-size: 12px; }
 
 .user-actions .danger { color: #ff8a95; border-color: rgba(220, 53, 69, 0.5); }
+
+/* 用户偏好减少动态效果时关闭悬停位移与过渡 */
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card-bg,
+  .card::before,
+  .card::after,
+  .btn-primary,
+  .btn-secondary,
+  .icon-btn,
+  .nc-item,
+  .ng-chip,
+  .auth-card { transition: none !important; }
+  .card:hover,
+  .card:hover .card-bg,
+  .btn-primary:hover,
+  .btn-secondary:hover,
+  .icon-btn:hover,
+  .nc-item:hover,
+  .ng-chip:hover { transform: none !important; }
+}
