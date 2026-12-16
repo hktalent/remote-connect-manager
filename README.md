@@ -489,6 +489,20 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 - While a session is running the view is checked for changes every 2 seconds (downsampled fingerprint comparison); when it changed, an upload happens at most every **10 seconds** and replaces the card background. Updates continue after minimizing to the background.
 - Screenshots are downsampled to JPEG and the server keeps only the latest one per connection, so running everything for a long time will not fill the disk.
 
+### Keyboard navigation and quick IP filter
+
+- **Focusable cards**: every connection / listener thumbnail card can receive focus with `Tab`; `←` `↑` `→` `↓` move focus spatially between cards, and `Enter` (or Space) opens the matching connection / listener. Small action buttons inside cards are skipped by `Tab`, so it cycles directly between cards.
+- **Type digits to filter by IP**: when no connection session, dialog or text input is focused, just type digits anywhere on the page to filter cards by the digit sequence of their IP (dots are ignored — typing `1921680200` matches `192.168.0.200`). A status pill at the top shows the current query, the match count and the available keys.
+- When the filter leaves exactly one card, that card is focused automatically and `Enter` opens it immediately. `Backspace` removes the last digit, `Esc` clears the filter; opening a connection clears the filter and shows all cards again.
+- The top-bar "Sign out" button is an icon-only button placed at the far right, with a tooltip that follows the UI language.
+
+### Hover light effects
+
+- **Cards**: moving the pointer over a card shows a radial spotlight following the cursor plus a gradient border highlight; on hover the card lifts and scales, the screenshot zooms and brightens, placeholder icons glow in the card's accent color, and running cards keep and intensify their status glow.
+- **Buttons**: every button shows an animated neon border flow, a diagonal sheen sweep and a breathing outer glow on hover; primary / secondary buttons shift their gradient, lift and glow their label, and destructive actions switch to a red glow automatically.
+- **Links**: footer links expand a glowing blue → cyan → purple gradient underline that keeps flowing, while the label lifts and glows. README / Markdown links, SFTP download links and Hack-Tools header links get an animated gradient underline / highlight background and neon text glow.
+- Honors `prefers-reduced-motion`, disabling transforms and sheen animations when enabled.
+
 ## Highlights
 
 - **Zero client**: open a browser and go — no terminal / remote desktop software on every device.
@@ -500,6 +514,7 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 - **Clipboard everywhere**: text syncs both ways, terminal selections copy straight to the system clipboard, and pasting needs no context menu.
 - **Single binary with embedded frontend**: `go build` produces one executable with the frontend packaged inside.
 - **Team ready**: multi-account with admin-created users, PBKDF2 password hashing and per-account workspaces (connections / keys / scripts / screenshots), or an opt-in shared workspace.
+- **Keyboard friendly**: cards support `Tab` / arrow-key navigation and `Enter` to open; with nothing open, just type digits to filter configs by IP.
 
 ## Tech stack
 
