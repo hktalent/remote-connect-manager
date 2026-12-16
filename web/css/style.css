@@ -110,6 +110,26 @@ body::before {
   padding: 24px;
 }
 
+/* 数字快筛：不匹配的卡片隐藏；顶部提示条 */
+.card.card-filtered-out { display: none; }
+.card-filter-bar {
+  position: fixed;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 95;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(22, 28, 42, 0.92);
+  border: 1px solid rgba(79, 140, 255, 0.55);
+  color: #dce9ff;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 22px rgba(79, 140, 255, 0.3);
+}
+
 .card {
   position: relative;
   height: 200px;
@@ -217,6 +237,25 @@ body::before {
   transition: color 0.35s ease, text-shadow 0.35s ease;
 }
 .card.no-screenshot:hover .card-bg::after {
+  color: rgb(var(--accent-rgb));
+  text-shadow: 0 0 26px rgba(var(--accent-rgb), 0.7);
+}
+/* 键盘聚焦卡片：与悬停同样的光影，另加高亮焦点环 */
+.card:focus { outline: none; }
+.card:focus-visible {
+  outline: none;
+  transform: translateY(-6px) scale(1.012);
+  border-color: rgba(var(--accent-rgb), 0.85);
+  box-shadow:
+    0 0 0 2px rgba(var(--accent-rgb), 0.75),
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 0 46px rgba(var(--accent-rgb), 0.45),
+    inset 0 0 26px rgba(var(--accent-rgb), 0.1);
+}
+.card:focus-visible::before,
+.card:focus-visible::after { opacity: 1; }
+.card:focus-visible .card-bg { transform: scale(1.07); filter: brightness(1.12) saturate(1.12); }
+.card.no-screenshot:focus-visible .card-bg::after {
   color: rgb(var(--accent-rgb));
   text-shadow: 0 0 26px rgba(var(--accent-rgb), 0.7);
 }
@@ -2234,7 +2273,9 @@ a:focus-visible {
   .ng-chip,
   .auth-card { transition: none !important; animation: none !important; }
   .card:hover,
+  .card:focus-visible,
   .card:hover .card-bg,
+  .card:focus-visible .card-bg,
   .btn-primary:hover,
   .btn-secondary:hover,
   .icon-btn:hover,

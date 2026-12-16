@@ -63,6 +63,9 @@ function startApp() {
     if (s && s.toggleFill) s.toggleFill();
   });
   document.getElementById('btn-about').addEventListener('click', openAboutModal);
+  // 卡片区域：数字快筛 + 方向键/Tab/Enter 键盘导航
+  document.addEventListener('keydown', onCardFilterKeydown);
+  document.getElementById('card-grid').addEventListener('keydown', onCardGridKeydown);
   document.getElementById('btn-upload').addEventListener('click', pickFileForUpload);
   document.getElementById('btn-sftp').addEventListener('click', () => {
     const s = activeSession();
@@ -220,6 +223,11 @@ function renderCards() {
     const card = document.createElement('div');
     card.className = 'card' + (conn.screenshot ? '' : ' no-screenshot') + (sessions.has(conn.id) ? ' live' : '');
     card.dataset.id = conn.id;
+    card.dataset.ip = conn.host || '';
+    // 卡片可聚焦：上下左右 / Tab 切换焦点，Enter 打开
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `${conn.name} ${conn.host}:${conn.port}`);
 
     const bg = document.createElement('div');
     bg.className = 'card-bg';
@@ -243,6 +251,8 @@ function renderCards() {
       <button class="icon-btn" title="编辑配置" onclick="event.stopPropagation(); openConfigModal('${conn.id}')">⚙</button>
       <button class="icon-btn danger" title="删除" onclick="event.stopPropagation(); deleteConnection('${conn.id}')">✕</button>
     `;
+    // 卡片内小按钮不参与 Tab 顺序，Tab 直接在卡片之间切换
+    btns.querySelectorAll('.icon-btn').forEach((b) => { b.tabIndex = -1; });
 
     const info = document.createElement('div');
     info.className = 'card-info';
@@ -263,6 +273,8 @@ function renderCards() {
     grid.appendChild(card);
   });
   renderNcCards(grid);
+  // 重新渲染后保持当前数字筛选状态
+  applyCardFilter(cardFilter);
 }
 
 // 每个 Netcat 监听也是一张卡片：点卡片进监听详情，可直接开终端
@@ -271,6 +283,10 @@ function renderNcCards(grid) {
     const card = document.createElement('div');
     card.className = 'card nc-card no-screenshot' + (l.running ? ' live' : '');
     card.dataset.ncid = l.id;
+    card.dataset.ip = l.bind || '';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `${l.name} ${l.bind || '0.0.0.0'}:${l.port}`);
     card.innerHTML = `
       <div class="card-bg" data-type-icon="🛰"></div>
       <div class="card-overlay"></div>
@@ -285,6 +301,7 @@ function renderNcCards(grid) {
         <div class="card-meta">${escapeHtml(l.bind || '0.0.0.0')}:${l.port} · ${l.mode} · ${l.active} 个会话${l.running ? '' : ' · 未启动'}</div>
       </div></div>`;
     const [btnToggle, btnEdit, btnDel] = card.querySelectorAll('.card-btns .icon-btn');
+    btnToggle.tabIndex = -1; btnEdit.tabIndex = -1; btnDel.tabIndex = -1;
     btnToggle.addEventListener('click', async (e) => {
       e.stopPropagation();
       await toggleListener(l);
@@ -302,6 +319,129 @@ function renderNcCards(grid) {
     card.addEventListener('click', () => openNetcatFor(l.id));
     grid.appendChild(card);
   });
+}
+
+// ====== 卡片键盘导航与数字快筛 ======
+// 没有任何连接/弹窗打开时，直接按数字键按 IP 过滤卡片；
+// 过滤后只剩 1 张卡片则自动聚焦，回车即可打开。
+let cardFilter = '';
+
+function isCardQuickKeyBlocked() {
+  const ae = document.activeElement;
+  if (ae) {
+    const tag = (ae.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || ae.isContentEditable) return true;
+  }
+  const auth = document.getElementById('auth-overlay');
+  if (auth && !auth.classList.contains('hidden')) return true;
+  const viewer = document.getElementById('session-viewer');
+  if (viewer && !viewer.classList.contains('hidden')) return true;
+  if (document.querySelector('.modal:not(.hidden)')) return true;
+  if (typeof ncWindows !== 'undefined' && ncWindows && ncWindows.size) return true;
+  if (typeof hktOpen === 'function' && hktOpen()) return true;
+  return false;
+}
+
+function applyCardFilter(query) {
+  cardFilter = query || '';
+  const grid = document.getElementById('card-grid');
+  if (!grid) return;
+  const cards = Array.from(grid.querySelectorAll('.card'));
+  let shown = 0;
+  let only = null;
+  cards.forEach((card) => {
+    const hostDigits = String(card.dataset.ip || '').replace(/\D/g, '');
+    const ok = !cardFilter || hostDigits.includes(cardFilter);
+    card.classList.toggle('card-filtered-out', !ok);
+    if (ok) { shown++; only = card; }
+  });
+  const bar = document.getElementById('card-filter-bar');
+  if (bar) {
+    if (!cardFilter) {
+      bar.classList.add('hidden');
+    } else {
+      const en = window.I18N && I18N.lang === 'en';
+      const hint = shown === 1
+        ? (en ? 'Enter to open · Esc to clear' : 'Enter 打开 · Esc 清除')
+        : (en ? 'Esc to clear' : 'Esc 清除');
+      bar.textContent = en
+        ? `IP filter "${cardFilter}" · ${shown} match${shown === 1 ? '' : 'es'} · ${hint}`
+        : `IP 筛选 "${cardFilter}" · 匹配 ${shown} 张 · ${hint}`;
+      bar.classList.remove('hidden');
+    }
+  }
+  if (cardFilter && shown === 1 && only) only.focus();
+}
+
+function clearCardFilter() {
+  if (cardFilter) applyCardFilter('');
+}
+
+// 方向键在可见卡片间按空间位置移动焦点
+function focusAdjacentCard(card, dir) {
+  const cards = Array.from(document.querySelectorAll('#card-grid .card'))
+    .filter((c) => !c.classList.contains('card-filtered-out'));
+  const r = card.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  let best = null;
+  let bestScore = Infinity;
+  cards.forEach((c) => {
+    if (c === card) return;
+    const cr = c.getBoundingClientRect();
+    const dx = (cr.left + cr.width / 2) - cx;
+    const dy = (cr.top + cr.height / 2) - cy;
+    let primary;
+    let secondary;
+    if (dir === 'right') { if (dx <= 4) return; primary = dx; secondary = Math.abs(dy); }
+    else if (dir === 'left') { if (dx >= -4) return; primary = -dx; secondary = Math.abs(dy); }
+    else if (dir === 'down') { if (dy <= 4) return; primary = dy; secondary = Math.abs(dx); }
+    else { if (dy >= -4) return; primary = -dy; secondary = Math.abs(dx); }
+    const score = primary + secondary * 2.5;
+    if (score < bestScore) { bestScore = score; best = c; }
+  });
+  if (best) {
+    best.focus();
+    best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}
+
+function onCardFilterKeydown(e) {
+  if (e.defaultPrevented) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (isCardQuickKeyBlocked()) return;
+  const k = e.key;
+  if (/^[0-9]$/.test(k)) {
+    e.preventDefault();
+    applyCardFilter(cardFilter + k);
+    return;
+  }
+  if (k === 'Backspace' && cardFilter) {
+    e.preventDefault();
+    applyCardFilter(cardFilter.slice(0, -1));
+    return;
+  }
+  if (k === 'Escape' && cardFilter) {
+    e.preventDefault();
+    e.stopPropagation();
+    clearCardFilter();
+  }
+}
+
+function onCardGridKeydown(e) {
+  const card = e.target && e.target.closest ? e.target.closest('.card') : null;
+  if (!card || e.target !== card) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    card.click();
+    return;
+  }
+  const dirs = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  const dir = dirs[e.key];
+  if (!dir) return;
+  e.preventDefault();
+  focusAdjacentCard(card, dir);
 }
 
 function escapeHtml(s) {
@@ -854,6 +994,7 @@ async function fetchLastCwd(connId, timeoutMs = 2500) {
 }
 
 async function openSession(conn) {
+  clearCardFilter();
   // 已有存活会话：从卡片位置等比放大回来，不重建连接
   const alive = sessions.get(conn.id);
   if (alive) {
@@ -3236,6 +3377,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function openNetcatFor(id) {
+  clearCardFilter();
   openNetcatModal(id);
 }
 

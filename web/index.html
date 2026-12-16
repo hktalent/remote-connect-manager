@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.title">远程连接管理器</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<link rel="stylesheet" href="/css/style.css?v=20261215j">
+<link rel="stylesheet" href="/css/style.css?v=20261215k">
 </head>
 <body>
 <div id="app">
@@ -32,6 +32,8 @@
   </header>
 
   <main id="card-grid" class="card-grid"></main>
+  <!-- 键盘快速数字筛选提示条（app.js 控制显示） -->
+  <div id="card-filter-bar" class="card-filter-bar hidden" role="status" aria-live="polite"></div>
 </div>
 
 <!-- 登录 / 首次初始化管理员遮罩 -->
@@ -803,6 +805,6 @@ clear"></textarea>
 <script src="/js/footer.js?v=20261127b"></script>
 <script src="/js/netgraph.js?v=20261215b"></script>
 <script src="/js/auth.js?v=20261215b"></script>
-<script src="/js/app.js?v=20261215g"></script>
+<script src="/js/app.js?v=20261215h"></script>
 </body>
 </html>
