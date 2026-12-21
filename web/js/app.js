@@ -8,6 +8,9 @@ let zoomLevel = 1;
 const typeIcons = { ssh: '🖥', vnc: '🖱', rdp: '🪟' };
 const typeColors = { ssh: '#4f8cff', vnc: '#28a745', rdp: '#ffc107' };
 
+// 顶栏 💬 聊天室：新窗口打开，atRd（已读回执）/ stChat 由对端服务解析
+const CHAT_URL = 'https://chat.51pwn.com/?cnId=remote-connect-manager&atRd=true&stChat=1';
+
 // ====== Init ======
 // 先做登录检查（见 auth.js）：未登录时不加载任何业务数据
 document.addEventListener('DOMContentLoaded', () => {
@@ -63,6 +66,13 @@ function startApp() {
     if (s && s.toggleFill) s.toggleFill();
   });
   document.getElementById('btn-about').addEventListener('click', openAboutModal);
+  // 聊天室（顶栏常驻，固定频道）：与会话工具条上的按服务器聊天互不干扰
+  const chatRoomBtn = document.getElementById('btn-chat-room');
+  if (chatRoomBtn) {
+    chatRoomBtn.addEventListener('click', () => {
+      window.open(CHAT_URL, 'rcm-chat-room', 'noopener,width=1024,height=760');
+    });
+  }
   // 卡片区域：数字快筛 + 方向键/Tab/Enter 键盘导航
   document.addEventListener('keydown', onCardFilterKeydown);
   document.getElementById('card-grid').addEventListener('keydown', onCardGridKeydown);

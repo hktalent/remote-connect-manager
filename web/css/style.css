@@ -102,6 +102,7 @@ body::before {
   padding: 0;
 }
 .btn-icon svg { display: block; }
+.btn-chat { font-size: 17px; line-height: 1; }
 
 .card-grid {
   display: grid;
