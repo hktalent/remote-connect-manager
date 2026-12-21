@@ -46,6 +46,36 @@ jobs:
           path: web/hktdist
           if-no-files-found: error
 
+  # ===== 工具箱依赖（web/tools）=====
+  # 四个工具由 scripts/toolsets.sh 从上游拉取 / 编译（CyberChef release zip +
+  # payload-playground npm 包 esbuild 打包 + 自研页面），产物不进 git。
+  # 这里单独构建一次：
+  #   · 顺带验证脚本在干净环境里能跑通（版本钉在 toolsets.version，失败即 CI 失败）
+  #   · 打成一份独立的 toolbox 发布附件，用户解压到程序目录即可启用 🧰 工具箱
+  # 二进制本身不 embed 它（CyberChef 解压后约 48MB），所以编译任务不需要下载它。
+  toolsets:
+    name: build toolbox deps (web/tools)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Sync toolbox dependencies
+        run: |
+          chmod +x scripts/toolsets.sh
+          ./scripts/toolsets.sh --force
+          du -sh web/tools
+          cat web/tools/.toolsets.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolsets
+          path: web/tools
+          if-no-files-found: error
+
   build:
     name: build ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: hktdist
@@ -241,13 +271,28 @@ jobs:
 
   release:
     name: publish release
-    needs: [build, desktop]
+    needs: [build, desktop, toolsets]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      # 工具箱依赖单独作为一个附件（约 50MB），解压到程序目录即可启用 /tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: toolsets
+          path: toolbox/web/tools
+
+      - name: Pack toolbox bundle
+        env:
+          VERSION: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tar -czf "dist/remote-connect-manager-toolbox_${VERSION}.tar.gz" -C toolbox web/tools
+          rm -rf toolbox
+          ls -lh dist
 
       - name: List files
         run: ls -lh dist
@@ -286,3 +331,16 @@ jobs:
             运行 `./remote-connect-manager`（默认监听 `:8080`，`PORT` 可改），浏览器访问即可；
             Docker 部署见仓库 `docker-compose.yml`（镜像构建方式不变）。
             SSH / VNC 直接可用；RDP 需要本机或局域网有 `guacd`（`GUACD_ADDR` 指定）。
+
+            ## 工具箱依赖（可选，约 50MB）
+
+            `remote-connect-manager-toolbox_*.tar.gz` 里是 CyberChef / JWT / Payload Playground /
+            Decoder++ 流水线的离线产物（`web/tools/`）。解压到程序所在目录即可启用顶栏 🧰 工具箱：
+
+            ```bash
+            tar -xzf remote-connect-manager-toolbox_*.tar.gz -C <程序所在目录>
+            # 目录结构变成 <程序所在目录>/web/tools/{cyberchef,payload,jwt,decoder}
+            ```
+
+            不放也能正常用，只是工具箱里会提示产物缺失；想自己重建就跑 `./scripts/toolsets.sh`。
+            Docker 镜像已内置这些产物，不需要这个附件。

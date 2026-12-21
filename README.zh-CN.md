@@ -474,6 +474,7 @@ SSH 会话里点 `🕸`，程序会在该主机上只读采集实时连接（`ho
 
 - 产物落在 `web/tools/`，**不进 git**（CyberChef 解压后约 80MB，不适合入库）。`./up.sh` 发现缺产物会自动跑一次脚本；Dockerfile 在产物缺失时直接构建失败并给出修复命令，不会打出一个空工具箱的镜像。
 - `main.go` 的 `/tools` 走磁盘静态目录（`registerToolsRoutes`），没有 `//go:embed`，二进制不变大；入口 HTML 不缓存，带哈希的资源缓存一周。`.wasm`/`.woff2`/`.map` 等 MIME 已显式注册。
+- 发布版把这些产物单独打成一个附件 `remote-connect-manager-toolbox_<版本>.tar.gz`（发布流水线会跑一次 `scripts/toolsets.sh`），解压到程序所在目录（`<目录>/web/tools/...`）即可启用工具箱；Docker 镜像已内置。`.github/workflows/release.yml` 每次发布只构建一次，脚本坏了会直接让发布失败。
 - 浮层 z-index 在 9000 以上，高于会话视图（3000–4600）与上传浮层；会话全屏时会被搬进 `document.fullscreenElement`，所以全屏下同样能弹出。
 - 窗口位置、停靠方向、抽屉宽度分别记在 `localStorage`（`rcm.tw.geo` / `rcm.tw.dockWidth`）；iframe 首次打开才加载；拖拽时临时给它加 `pointer-events: none`，避免指针被 iframe 吃掉。
 - 操作：拖标题栏移动，拖任意边/角缩放，`⇤` 停靠左侧（左 → 右 → 浮动循环），`⛶` 最大化，`—` 最小化到底部胶囊，`✕` 关闭，`Esc` 最小化当前有焦点的窗口。
