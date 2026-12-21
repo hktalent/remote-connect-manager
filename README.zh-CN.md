@@ -452,6 +452,34 @@ SSH 会话里点 `🕸`，程序会在该主机上只读采集实时连接（`ho
 - 需要更大空间时点 `↗` 在新标签页打开。
 - **拖拽改宽**：面板右边缘有一条细把手，鼠标移上去会变成 `↔`，左右拖动即可加宽 / 收窄（最小 260px，最大占视口 96%）；双击把手恢复 420px 默认宽度。宽度记在 `localStorage`。
 
+### 工具箱浮动图层（CyberChef / JWT / Payload Playground / Decoder++）
+
+工具栏的 `🧰 工具箱`（或 `Ctrl`/`⌘`+`Shift`+`K`）打开选择面板，四个工具都在**浮动窗口**里运行：可拖动、八向缩放、最小化、最大化，也能像 Hack-Tools 抽屉一样停靠到左/右边缘并按需拖宽。
+
+| 工具 | 是什么 | 怎么接进来的 |
+| --- | --- | --- |
+| 🧪 CyberChef | [gchq/CyberChef](https://github.com/gchq/CyberChef)，数据加工台 | 官方 release zip 解压到 `web/tools/cyberchef/`，挂在 `/tools/cyberchef/` |
+| 🔑 JWT | 自建解码 / 校验器 | 单页（`tools-src/jwt/`）：解析 header/payload，用 WebCrypto 或 JWKS 校验 HS*/RS*/PS*/ES* 签名，签发 token，一键生成 `alg=none` / 过期变体 |
+| 🎯 Payload Playground | [payload-playground](https://www.npmjs.com/package/payload-playground)（MIT）的生成器 | 用 esbuild 把 npm 包打成浏览器 bundle `/tools/payload/lib.js`，界面在 `tools-src/payload/`，驱动 24 个生成器 + 约 16 个实用工具 |
+| 🧬 Decoder++ 流水线 | Decoder++ 风格的解码流水线 | 自建页面（`tools-src/decoder/`）：编码/解码/哈希/gzip/JWT/hexdump 串成链，另带多层智能解码 |
+
+都不是手工抄的静态副本：版本钉在 `toolsets.version`，`scripts/toolsets.sh` 随时从上游重拉 / 重编译。
+
+```bash
+./scripts/toolsets.sh            # 缺什么补什么（已是钉住版本的跳过）
+./scripts/toolsets.sh --force    # 全部重建（CyberChef 要下约 80MB）
+./scripts/toolsets.sh --only jwt # 只重建某一个
+./up.sh --tools                  # 构建镜像并强制刷新工具箱
+```
+
+- 产物落在 `web/tools/`，**不进 git**（CyberChef 解压后约 80MB，不适合入库）。`./up.sh` 发现缺产物会自动跑一次脚本；Dockerfile 在产物缺失时直接构建失败并给出修复命令，不会打出一个空工具箱的镜像。
+- `main.go` 的 `/tools` 走磁盘静态目录（`registerToolsRoutes`），没有 `//go:embed`，二进制不变大；入口 HTML 不缓存，带哈希的资源缓存一周。`.wasm`/`.woff2`/`.map` 等 MIME 已显式注册。
+- 浮层 z-index 在 9000 以上，高于会话视图（3000–4600）与上传浮层；会话全屏时会被搬进 `document.fullscreenElement`，所以全屏下同样能弹出。
+- 窗口位置、停靠方向、抽屉宽度分别记在 `localStorage`（`rcm.tw.geo` / `rcm.tw.dockWidth`）；iframe 首次打开才加载；拖拽时临时给它加 `pointer-events: none`，避免指针被 iframe 吃掉。
+- 操作：拖标题栏移动，拖任意边/角缩放，`⇤` 停靠左侧（左 → 右 → 浮动循环），`⛶` 最大化，`—` 最小化到底部胶囊，`✕` 关闭，`Esc` 最小化当前有焦点的窗口。
+
+> Payload Playground 官网闭源且带 `frame-ancestors 'self'`，不能 iframe 嵌入，所以改用它的 MIT npm 包生成器；Decoder++ 是 Qt 桌面程序（GPL），本项目提供的是等价的网页流水线，而不是把 Qt 塞进容器。
+
 ### 多语言（中 / 英）
 
 界面内置中文与英文，工具栏的 `EN` / `中` 按钮即时切换，选择记在 `localStorage`。静态文案走 `data-i18n` 键，动态渲染出来的文案按中文短语词典精确匹配替换，尚未翻译的会原样保留中文，不会出现裸露的 key。
@@ -549,7 +577,12 @@ remote-connect-manager/
 │   ├── netcat/                 # Web Netcat：端口监听、规则应答、反弹 shell 终端、LDAP/Redis/RMI/HTTP 应答
 │   ├── screenshot/             # 截图落盘与旧图清理
 │   └── testutil/               # 单元测试用的内存 SSH / SFTP 服务端
+├── scripts/toolsets.sh         # 生成 web/tools（CyberChef / Payload Playground / JWT / Decoder++）
+├── toolsets.version            # 工具箱上游版本（钉版本）
+├── tools-src/                  # 自研工具箱页面（jwt / decoder / payload 的 shim 与 esbuild 配置）
 ├── web/
+│   ├── tools/                  # 工具箱产物（gitignore，由 scripts/toolsets.sh 生成）
+│   ├── js/toolbox.js           # 浮动窗口图层（拖动 / 缩放 / 停靠 / 最小化）
 │   ├── index.html              # 页面结构
 │   ├── css/style.css
 │   ├── js/app.js               # 卡片、配置弹窗、密钥弹窗、会话与截图逻辑

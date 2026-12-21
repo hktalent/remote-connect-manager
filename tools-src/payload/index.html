@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payload Playground · 工具箱</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #161b26; --panel2: #1a1f2e; --line: #2a3040;
+    --fg: #e6e6e6; --dim: #8b95a7; --accent: #4f8cff; --ok: #3ecf8e; --warn: #ffb454;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--fg); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    background: var(--panel2); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  }
+  header h1 { font-size: 14px; font-weight: 600; }
+  header .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; }
+  header .spacer { flex: 1; }
+  .layout { flex: 1; display: flex; min-height: 0; }
+  .side {
+    width: 190px; flex: 0 0 auto; border-right: 1px solid var(--line); overflow: auto; background: var(--panel);
+  }
+  .side .grp { padding: 8px 10px 4px; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+  .side button {
+    display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--fg);
+    padding: 6px 12px; font-size: 12.5px; cursor: pointer; border-left: 2px solid transparent;
+  }
+  .side button:hover { background: rgba(79,140,255,.09); }
+  .side button.on { background: rgba(79,140,255,.16); border-left-color: var(--accent); color: #fff; }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .form { padding: 10px 12px; overflow: auto; flex: 0 0 auto; max-height: 46vh; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 7px; }
+  .row label { width: 108px; flex: 0 0 auto; color: var(--dim); font-size: 12px; }
+  input[type=text], input[type=number], textarea, select {
+    flex: 1; min-width: 0; background: #0d1117; color: var(--fg); border: 1px solid var(--line);
+    border-radius: 5px; padding: 5px 7px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+  textarea { resize: vertical; min-height: 54px; }
+  input[type=checkbox] { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }
+  .out { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .out .bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel2); }
+  .out .bar b { font-size: 12px; color: var(--dim); font-weight: 500; }
+  .out pre {
+    flex: 1; margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d6e2ff;
+  }
+  button.act {
+    background: #22304a; color: #cfe0ff; border: 1px solid #33507e; border-radius: 5px;
+    padding: 3px 9px; font-size: 12px; cursor: pointer;
+  }
+  button.act:hover { background: #2c3f61; }
+  button.pri { background: linear-gradient(135deg, #3f7dff, #6aabff); border: 0; color: #fff; }
+  .hint { padding: 6px 12px; color: var(--warn); font-size: 12px; background: rgba(255,180,84,.08); border-top: 1px solid var(--line); }
+  .hint.hide { display: none; }
+  .multi { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+  .multi label { width: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--fg); font-size: 12px; }
+  .empty { color: var(--dim); padding: 24px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎯 Payload Playground</h1>
+  <span class="tag">payload-playground · MIT</span>
+  <span class="spacer"></span>
+  <button class="act" id="btn-copy">复制结果</button>
+  <button class="act pri" id="btn-run">生成 ⏎</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"></nav>
+  <div class="main">
+    <div class="form" id="form"></div>
+    <div class="out">
+      <div class="bar"><b id="out-title">输出</b><span class="spacer" style="flex:1"></span><span id="out-size" style="color:var(--dim);font-size:12px"></span></div>
+      <pre id="out"></pre>
+      <div class="hint hide" id="hint"></div>
+    </div>
+  </div>
+</div>
+<script src="/tools/payload/lib.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const PP = window.PP || {};
+  if (!window.PP) {
+    $('#out').textContent = '未能加载 lib.js —— 请先运行 ./scripts/toolsets.sh --only payload 生成 bundle。';
+  }
+
+  const SHELLS = ['bash-tcp','bash-udp','bash-mkfifo','netcat','mkfifo','ncat','nc-windows','python3','python-windows','php','php-exec','perl','ruby','ruby-windows','socat','awk','nodejs','nodejs2','golang','lua','java','groovy','telnet','openssl','zsh','xterm','csharp','powershell-tcp','powershell-iex','powershell-base64'];
+
+  // ---- 生成器表：字段 [key, type, label, options|default, default?]
+  const GENERATORS = [
+    { id: 'xss', label: 'XSS', fn: 'generateXss', fields: [
+      ['tag', 'select', '标签', ['script','img','svg','iframe','body','a','input','video','audio'], 'img'],
+      ['event', 'select', '事件', ['','onerror','onload','onclick','onmouseover','onfocus','onblur','oninput'], 'onerror'],
+      ['script', 'text', '脚本', 'alert(document.domain)'],
+      ['encoding', 'select', '编码', ['none','url','html','base64'], 'none'],
+    ]},
+    { id: 'sqli', label: 'SQL 注入', fn: 'generateSqli', fields: [
+      ['db', 'select', '数据库', ['MySQL','PostgreSQL','MSSQL','Oracle','Generic'], 'MySQL'],
+      ['goal', 'select', '目标', ['detect-bool','detect-time','detect-error','version','current-user','list-dbs','list-tables','list-columns','dump-data'], 'detect-bool'],
+      ['param', 'text', '参数名', 'id'],
+      ['unionCols', 'num', 'UNION 列数', 3],
+      ['comment', 'text', '注释符', '-- '],
+      ['database', 'text', '库名', ''],
+      ['table', 'text', '表名', ''],
+      ['columns', 'text', '列名', ''],
+    ]},
+    { id: 'revshell', label: '反弹 Shell', fn: 'generateRevshell', fields: [
+      ['ip', 'text', '回连 IP', '192.0.2.10'],
+      ['port', 'text', '端口', '4444'],
+      ['shell', 'select', 'Shell', SHELLS, 'bash-tcp'],
+      ['encode', 'bool', '启用编码', false],
+      ['encoding', 'select', '编码方式', ['none','base64','powershell-base64','url'], 'none'],
+      ['listener', 'select', '监听端', ['nc','socat','msf'], 'nc'],
+      ['stabilize', 'select', '稳定化', ['none','python-pty','script','socat-pty','stty'], 'python-pty'],
+    ]},
+    { id: 'ssrf', label: 'SSRF', fn: 'generateSsrf', fields: [
+      ['protocol', 'select', '协议', ['http','https','file','gopher','dict'], 'http'],
+      ['host', 'text', 'Host', '203.0.113.10'],
+      ['port', 'text', '端口', '80'],
+      ['path', 'text', '路径', '/'],
+      ['bypass', 'select', '绕过', ['none','decimal','octal','hex','ipv6','url-encode','at-sign','zero-ip'], 'none'],
+      ['target', 'select', '云元数据', ['custom','aws','gcp','azure','localhost'], 'custom'],
+    ]},
+    { id: 'ssti', label: 'SSTI', fn: 'generateSsti', fields: [
+      ['engine', 'select', '引擎', ['Jinja2','Twig','FreeMarker','Velocity','ERB','Pebble','Mako','Tornado','Go','Generic'], 'Jinja2'],
+      ['type', 'select', '类型', ['detect','rce','file-read','env-read'], 'rce'],
+      ['command', 'text', '命令', 'id'],
+      ['filePath', 'text', '文件', '/etc/passwd'],
+    ]},
+    { id: 'lfi', label: 'LFI / 路径穿越', fn: 'generateLfi', fields: [
+      ['os', 'select', '系统', ['linux','windows'], 'linux'],
+      ['file', 'text', '目标文件', 'etc/passwd'],
+      ['depth', 'num', '穿越深度', 6],
+      ['traversal', 'select', '序列', ['../','..%2f','..\\\\','..%c0%af','....//','..././'], '../'],
+      ['wrapper', 'select', 'Wrapper', ['none','php-filter','php-convert','data-text','data-base64'], 'none'],
+      ['encoding', 'select', '编码', ['none','url','double-url'], 'none'],
+    ]},
+    { id: 'xxe', label: 'XXE', fn: 'generateXxe', fields: [
+      ['technique', 'select', '手法', ['file','ssrf','dtd','oob'], 'file'],
+      ['target', 'text', '目标文件/URL', '/etc/passwd'],
+      ['dtdUrl', 'text', '外部 DTD', 'http://192.0.2.10/evil.dtd'],
+      ['oobServer', 'text', 'OOB 服务器', '192.0.2.10:9000'],
+    ]},
+    { id: 'cmdi', label: '命令注入', fn: 'generateCmdInj', fields: [
+      ['os', 'select', '系统', ['linux','windows'], 'linux'],
+      ['separator', 'select', '分隔符', [';','|','&','&&','||','`','$()'], ';'],
+      ['command', 'text', '命令', 'id'],
+      ['prefix', 'text', '前缀', ''],
+      ['bypass', 'select', '绕过', ['none','ifs','braces'], 'none'],
+      ['encode', 'select', '编码', ['none','url','base64'], 'none'],
+    ]},
+    { id: 'file-upload', label: '文件上传', fn: 'generateFileUpload', fields: [
+      ['filename', 'text', '文件名', 'shell.php'],
+      ['shell', 'select', 'WebShell', ['php','asp','aspx','jsp'], 'php'],
+      ['bypass', 'select', '绕过', ['none','double-ext','null-byte','case','rtlo'], 'double-ext'],
+    ]},
+    { id: 'redirect', label: '开放重定向', fn: 'generateRedirect', fields: [
+      ['url', 'text', '目标 URL', 'https://evil.example/'],
+      ['technique', 'select', '手法', ['protocol-relative','javascript','data-uri','double-url','backslash','at-sign','url-encoded'], 'protocol-relative'],
+      ['trusted', 'text', '可信域', 'trusted.example'],
+    ]},
+    { id: 'cors', label: 'CORS 配置错误', fn: 'generateCors', fields: [
+      ['target', 'text', '目标', 'https://victim.example'],
+      ['technique', 'select', '手法', ['reflected','null-origin','wildcard-subdomain','preflight','trusted-subdomain'], 'reflected'],
+      ['callback', 'text', '回调函数', 'alert'],
+      ['trusted', 'text', '可信子域', 'trusted.example'],
+    ]},
+    { id: 'nosql', label: 'NoSQL 注入', fn: 'generateNoSql', fields: [
+      ['db', 'select', '数据库', ['MongoDB','CouchDB'], 'MongoDB'],
+      ['technique', 'select', '手法', ['auth-bypass','operator-inject','js-inject','regex-dos'], 'auth-bypass'],
+      ['field', 'text', '字段', 'username'],
+      ['command', 'text', '命令/值', ''],
+    ]},
+    { id: 'jwt', label: 'JWT 伪造', fn: '__jwt', fields: [
+      ['algorithm', 'select', '算法', ['HS256','HS384','HS512','none'], 'HS256'],
+      ['payload', 'textarea', 'Payload(JSON)', '{"sub":"admin","role":"admin"}'],
+      ['secret', 'text', '密钥', 'secret'],
+    ]},
+    { id: 'proto-pollution', label: '原型链污染', fn: 'generateProtoPollution', fields: [
+      ['vector', 'select', '向量', ['proto','constructor','merge-deep','query-string'], 'proto'],
+      ['property', 'text', '属性', 'isAdmin'],
+      ['value', 'text', '值', 'true'],
+    ]},
+    { id: 'crlf', label: 'CRLF 注入', fn: 'generateCrlf', fields: [
+      ['technique', 'select', '手法', ['header-inject','response-split','log-forge','session-fixate'], 'header-inject'],
+      ['header', 'text', 'Header', 'Set-Cookie'],
+      ['value', 'text', '值', 'session=attacker'],
+      ['url', 'text', 'URL', 'https://victim.example/'],
+      ['encoding', 'select', '编码', ['none','url','double-url'], 'none'],
+    ]},
+    { id: 'graphql', label: 'GraphQL', fn: 'generateGraphql', fields: [
+      ['technique', 'select', '手法', ['introspection','batching','alias-dos','depth-attack','field-suggestion'], 'introspection'],
+      ['endpoint', 'text', '端点', '/graphql'],
+      ['field', 'text', '字段', 'user'],
+      ['depth', 'num', '深度', 8],
+    ]},
+    { id: 'xpath', label: 'XPath 注入', fn: 'generateXpath', fields: [
+      ['technique', 'select', '手法', ['auth-bypass','data-extract','boolean-blind','error-based'], 'auth-bypass'],
+      ['field', 'text', '字段', 'user'],
+      ['value', 'text', '值', 'admin'],
+    ]},
+    { id: 'ldap', label: 'LDAP 注入', fn: 'generateLdap', fields: [
+      ['technique', 'select', '手法', ['auth-bypass','wildcard','or-inject','blind'], 'auth-bypass'],
+      ['field', 'text', '字段', 'uid'],
+      ['value', 'text', '值', '*'],
+    ]},
+    { id: 'smuggling', label: '请求走私', fn: 'generateSmuggling', fields: [
+      ['technique', 'select', '手法', ['cl-te','te-cl','te-te','h2-downgrade'], 'cl-te'],
+      ['path', 'text', '正常路径', '/'],
+      ['smugglePath', 'text', '走私路径', '/admin'],
+    ]},
+    { id: 'csrf', label: 'CSRF PoC', fn: 'generateCsrfCli', fields: [
+      ['targetUrl', 'text', '目标 URL', 'https://victim.example/api/transfer'],
+      ['method', 'select', '方法', ['GET','POST'], 'POST'],
+      ['params', 'text', '参数', 'amount=1000&to=attacker'],
+      ['technique', 'select', '手法', ['auto-form','img-tag','xhr','fetch','json'], 'auto-form'],
+    ]},
+    { id: 'waf-bypass', label: 'WAF 绕过', fn: 'generateWafBypass', fields: [
+      ['category', 'select', '类别', ['xss','sqli','rce','lfi','generic'], 'sqli'],
+      ['technique', 'select', '手法', ['case-variation','encoding','comments','concat','unicode','double-encode','null-byte','alt-syntax','whitespace','polyglot'], 'case-variation'],
+      ['payload', 'text', '原始 payload', "' OR 1=1-- "],
+    ]},
+    { id: 'idor', label: 'IDOR', fn: 'generateIdor', fields: [
+      ['baseUrl', 'text', 'Base URL', 'https://victim.example/api/users/'],
+      ['paramName', 'text', '参数名', 'id'],
+      ['currentValue', 'text', '当前值', '1001'],
+      ['technique', 'select', '手法', ['sequential','uuid','param-pollution','encoded','path','hash'], 'sequential'],
+      ['method', 'select', '方法', ['GET','POST','PUT','DELETE'], 'GET'],
+    ]},
+    { id: 'race-condition', label: '竞争条件', fn: 'generateRaceCondition', fields: [
+      ['targetUrl', 'text', '目标 URL', 'https://victim.example/api/redeem'],
+      ['method', 'select', '方法', ['GET','POST','PUT','DELETE'], 'POST'],
+      ['body', 'textarea', 'Body', '{"code":"COUPON"}'],
+      ['headers', 'text', 'Headers', 'Content-Type: application/json'],
+      ['technique', 'select', '手法', ['curl-parallel','turbo-intruder','async-python','fetch-race','bash-threaded','last-byte'], 'curl-parallel'],
+      ['concurrency', 'num', '并发数', 30],
+    ]},
+    { id: 'deser', label: '反序列化', fn: 'generateDeserialization', fields: [
+      ['platform', 'select', '平台', ['java','php','python','dotnet'], 'java'],
+      ['technique', 'text', 'Gadget', '', ''],
+      ['command', 'text', '命令', 'id'],
+      ['toolPath', 'text', '工具路径', '/opt/ysoserial.jar'],
+    ]},
+  ];
+
+  // ---- 实用工具：输入 → 输出（arg 字段按顺序作为 fn 参数）
+  const UTILS = [
+    { id: 'hash-all', label: '全算法哈希', fn: 'hashAll', fields: [['input', 'textarea', '原文', 'hello']] },
+    { id: 'ip-convert', label: 'IP 变形', fn: 'convertIp', fields: [['ip', 'text', 'IP', '203.0.113.10']] },
+    { id: 'dorks', label: 'Google Dorks', fn: 'generateDorks', fields: [
+      ['target', 'text', '目标域', 'example.com'],
+      ['engine', 'select', '引擎', ['google','bing','shodan','github'], 'google'],
+      ['category', 'text', '类别', ''],
+    ]},
+    { id: 'password', label: '随机口令', fn: 'generatePassword', fields: [
+      ['length', 'num', '长度', 20],
+      ['upper', 'bool', '大写', true],
+      ['lower', 'bool', '小写', true],
+      ['digits', 'bool', '数字', true],
+      ['symbols', 'bool', '符号', true],
+    ]},
+    { id: 'passphrase', label: '口令短语', fn: 'generatePassphrase', fields: [
+      ['words', 'num', '词数', 5],
+      ['separator', 'text', '分隔符', '-'],
+    ]},
+    { id: 'timestamp', label: '时间戳换算', fn: 'convertTimestamp', fields: [['input', 'text', '时间/戳（留空=现在）', '']] },
+    { id: 'cvss', label: 'CVSS 评分', fn: 'calculateCvss', fields: [['vector', 'text', '向量', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H']] },
+    { id: 'fuzz', label: '模糊测试语料', fn: 'generateFuzzPatterns', fields: [
+      ['category', 'select', '类别', ['sqli','xss','path','overflow','format','special','all'], 'all'],
+    ]},
+    { id: 'bypass-headers', label: '绕过 Header', fn: 'generateBypassHeaders', fields: [
+      ['category', 'select', '类别', ['ip-spoof','method','host','auth','cache','all'], 'ip-spoof'],
+      ['value', 'text', '值（可空）', '127.0.0.1'],
+    ]},
+    { id: 'http-parse', label: 'HTTP 报文解析', fn: 'parseHttpRequest', fields: [['raw', 'textarea', '原始报文', 'GET /admin HTTP/1.1\nHost: example.com\nCookie: sid=1\n\n']] },
+    { id: 'mutate', label: 'Payload 变异', fn: 'mutatePayload', fields: [
+      ['input', 'textarea', '原始 payload', '<scr' + 'ipt>alert(1)</scr' + 'ipt>'],
+      ['type', 'text', '类型（可空）', ''],
+    ]},
+    { id: 'solve-chain', label: '编码链求解', fn: 'solveChain', fields: [['input', 'textarea', '密文', 'aGVsbG8gd29ybGQ=']] },
+    { id: 'magic', label: '智能解码', fn: 'magicDecode', fields: [['input', 'textarea', '密文', 'aGVsbG8gd29ybGQ=']] },
+    { id: 'regex', label: '正则测试', fn: 'testRegex', fields: [
+      ['pattern', 'text', '正则', '\\d{3}'],
+      ['text', 'textarea', '文本', 'abc 123 def 456'],
+      ['flags', 'text', 'flags', 'g'],
+    ]},
+    { id: 'deob', label: 'JS 反混淆', fn: 'deobfuscateJs', fields: [['code', 'textarea', '代码', 'var _0x1 = eval(atob("YWxlcnQoMSk="));']] },
+    { id: 'diff', label: '文本对比', fn: 'computeDiff', fields: [
+      ['a', 'textarea', 'A', 'line1\nline2'],
+      ['b', 'textarea', 'B', 'line1\nline2 changed'],
+    ]},
+  ];
+
+  const state = { kind: 'gen', id: 'xss', values: {} };
+  const side = $('#side'), form = $('#form'), out = $('#out'), hint = $('#hint');
+
+  function el(tag, attrs, kids) {
+    const n = document.createElement(tag);
+    if (attrs) for (const k in attrs) {
+      if (k === 'class') n.className = attrs[k];
+      else if (k === 'text') n.textContent = attrs[k];
+      else n.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach((c) => n.appendChild(c));
+    return n;
+  }
+
+  function renderSide() {
+    side.innerHTML = '';
+    side.appendChild(el('div', { class: 'grp', text: '生成器' }));
+    GENERATORS.forEach((g) => {
+      const b = el('button', { text: g.label, 'data-kind': 'gen', 'data-id': g.id });
+      if (state.kind === 'gen' && state.id === g.id) b.classList.add('on');
+      b.onclick = () => select('gen', g.id);
+      side.appendChild(b);
+    });
+    side.appendChild(el('div', { class: 'grp', text: '实用工具' }));
+    UTILS.forEach((u) => {
+      const b = el('button', { text: u.label, 'data-kind': 'util', 'data-id': u.id });
+      if (state.kind === 'util' && state.id === u.id) b.classList.add('on');
+      b.onclick = () => select('util', u.id);
+      side.appendChild(b);
+    });
+  }
+
+  function current() {
+    return (state.kind === 'gen' ? GENERATORS : UTILS).find((x) => x.id === state.id);
+  }
+
+  function defaultsOf(item) {
+    const v = {};
+    item.fields.forEach((f) => { v[f[0]] = f[4] !== undefined ? f[4] : (f[1] === 'bool' ? false : f[3]); });
+    return v;
+  }
+
+  function renderForm() {
+    const item = current();
+    if (!item) return;
+    form.innerHTML = '';
+    state.values = defaultsOf(item);
+    item.fields.forEach((f) => {
+      const [key, type, label] = f;
+      const row = el('div', { class: 'row' });
+      row.appendChild(el('label', { text: label, for: 'f-' + key }));
+      let input;
+      if (type === 'select') {
+        input = el('select', { id: 'f-' + key });
+        f[3].forEach((o) => input.appendChild(el('option', { value: o, text: o === '' ? '(空)' : o })));
+        input.value = state.values[key];
+        input.onchange = () => { state.values[key] = input.value; };
+      } else if (type === 'textarea') {
+        input = el('textarea', { id: 'f-' + key });
+        input.value = state.values[key];
+        input.oninput = () => { state.values[key] = input.value; };
+      } else if (type === 'bool') {
+        row.removeChild(row.firstChild);
+        input = el('input', { type: 'checkbox', id: 'f-' + key });
+        input.checked = !!state.values[key];
+        input.onchange = () => { state.values[key] = input.checked; };
+        const wrap = el('label', { for: 'f-' + key });
+        wrap.style.width = 'auto';
+        wrap.appendChild(input);
+        wrap.appendChild(document.createTextNode(' ' + label));
+        row.appendChild(wrap);
+      } else if (type === 'num') {
+        input = el('input', { type: 'number', id: 'f-' + key });
+        input.value = state.values[key];
+        input.oninput = () => { state.values[key] = input.value === '' ? undefined : Number(input.value); };
+      } else {
+        input = el('input', { type: 'text', id: 'f-' + key });
+        input.value = state.values[key] == null ? '' : state.values[key];
+        input.oninput = () => { state.values[key] = input.value; };
+      }
+      if (type !== 'bool') row.appendChild(input);
+      form.appendChild(row);
+    });
+    const note = el('div', { class: 'row' });
+    note.innerHTML = '<label>说明</label><span style="color:var(--dim);font-size:12px">' +
+      (state.kind === 'gen'
+        ? '生成结果仅用于已授权的安全测试。JSON 类结果会原样输出。'
+        : '左栏「实用工具」的输入输出与生成器共用同一块输出区。') + '</span>';
+    form.appendChild(note);
+  }
+
+  function b64url(bytes) {
+    let s = '';
+    bytes.forEach((b) => { s += String.fromCharCode(b); });
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64urlStr(str) {
+    return b64url(new TextEncoder().encode(str));
+  }
+
+  async function signJwt(values) {
+    const alg = values.algorithm || 'HS256';
+    const header = { alg: alg, typ: 'JWT' };
+    let payloadRaw = values.payload || '{}';
+    try { JSON.parse(payloadRaw); } catch (e) { throw new Error('Payload 不是合法 JSON：' + e.message); }
+    const h = b64urlStr(JSON.stringify(header));
+    const p = b64urlStr(payloadRaw);
+    const data = h + '.' + p;
+    if (alg === 'none') return data + '.';
+    const hash = { HS256: 'SHA-256', HS384: 'SHA-384', HS512: 'SHA-512' }[alg];
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(values.secret || ''),
+      { name: 'HMAC', hash: hash }, false, ['sign']);
+    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data)));
+    return data + '.' + b64url(sig);
+  }
+
+  function stringify(v) {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n');
+    return JSON.stringify(v, null, 2);
+  }
+
+  async function run() {
+    const item = current();
+    if (!item || !window.PP) return;
+    hint.classList.add('hide');
+    let result;
+    try {
+      if (item.fn === '__jwt') {
+        result = await signJwt(state.values);
+      } else {
+        const fn = PP[item.fn];
+        if (typeof fn !== 'function') throw new Error('lib.js 里没有 ' + item.fn);
+        const vals = item.fields.map((f) => state.values[f[0]]);
+        if (state.kind === 'gen') {
+          // 生成器都是单对象参数，去掉空字符串字段以免覆盖内部默认值
+          const obj = {};
+          item.fields.forEach((f) => {
+            const v = state.values[f[0]];
+            if (v !== '' && v !== undefined) obj[f[0]] = v;
+          });
+          result = fn(obj);
+        } else {
+          result = fn.apply(null, vals.filter((v) => v !== undefined));
+        }
+      }
+    } catch (e) {
+      result = '⚠ ' + (e && e.message ? e.message : String(e));
+      if (item.fn !== '__jwt' && /crypto|HMAC|Hash/i.test(result)) {
+        hint.textContent = '该功能依赖 Node 的 crypto 同步 API，浏览器里不可用。JWT 签名请用工具箱里的「🔑 JWT」，哈希请用「🧬 Decoder++」。';
+        hint.classList.remove('hide');
+      }
+    }
+    const text = stringify(result);
+    out.textContent = text;
+    $('#out-size').textContent = text.length ? text.length + ' 字符' : '';
+    $('#out-title').textContent = item.label + ' · 输出';
+  }
+
+  function select(kind, id) {
+    state.kind = kind;
+    state.id = id;
+    renderSide();
+    renderForm();
+    out.textContent = '';
+    $('#out-size').textContent = '';
+    $('#out-title').textContent = '输出';
+    hint.classList.add('hide');
+    run();
+  }
+
+  $('#btn-run').onclick = run;
+  $('#btn-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(out.textContent); } catch (e) {}
+    $('#btn-copy').textContent = '已复制';
+    setTimeout(() => { $('#btn-copy').textContent = '复制结果'; }, 1200);
+  };
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+  });
+
+  // deser 的 gadget 选项随平台变化：把 technique 的 placeholder 更新掉
+  const origRender = renderForm;
+  renderForm = function () {
+    origRender();
+    const item = current();
+    if (item && item.id === 'deser' && window.PP && PP.getDeserGadgets) {
+      const inp = $('#f-technique');
+      if (inp) {
+        try {
+          const gadgets = PP.getDeserGadgets(state.values.platform || 'java');
+          inp.placeholder = gadgets.slice(0, 5).join(' / ');
+          if (!inp.value) {
+            state.values.technique = gadgets[0] || '';
+            inp.value = state.values.technique;
+          }
+        } catch (e) {}
+      }
+      const sel = $('#f-platform');
+      if (sel) sel.onchange = () => { state.values.platform = sel.value; renderForm(); run(); };
+    }
+  };
+
+  renderSide();
+  renderForm();
+  run();
+})();
+</script>
+</body>
+</html>

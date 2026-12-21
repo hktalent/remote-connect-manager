@@ -2292,3 +2292,160 @@ a:focus-visible {
   a.btn-primary::after,
   a.btn-secondary::after { display: none !important; }
 }
+
+/* ===================== 工具箱浮动图层（toolbox.js） ===================== */
+/* 层级刻意高于会话视图（3000–4600）与上传浮层（4500），保证终端/桌面之上也能弹 */
+.tw-layer {
+  position: fixed; inset: 0;
+  z-index: 9000;
+  pointer-events: none;
+}
+.tw-layer > * { pointer-events: auto; }
+
+.tw-win {
+  position: absolute;
+  display: flex; flex-direction: column;
+  min-width: 300px; min-height: 180px;
+  background: #12161b;
+  border: 1px solid #2d3540;
+  border-radius: 9px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+  overflow: visible;
+  animation: tw-in 0.14s ease-out;
+}
+@keyframes tw-in { from { opacity: 0; transform: translateY(-6px) scale(0.99); } to { opacity: 1; transform: none; } }
+
+.tw-win.is-focus {
+  border-color: #3f7dff;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(79, 140, 255, 0.35);
+}
+.tw-win.is-max { border-radius: 0; }
+.tw-win.is-min { display: none; }
+.tw-win.dock-left { border-radius: 0 8px 8px 0; border-left: none; }
+.tw-win.dock-right { border-radius: 8px 0 0 8px; border-right: none; }
+
+.tw-head {
+  display: flex; align-items: center; gap: 7px;
+  flex: 0 0 auto;
+  height: 34px; padding: 0 8px 0 10px;
+  background: linear-gradient(180deg, #1c2330, #161b25);
+  border-bottom: 1px solid #262c34;
+  border-radius: 8px 8px 0 0;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.tw-win.is-max .tw-head { border-radius: 0; }
+.tw-win.dock-left .tw-head { border-radius: 0 8px 0 0; }
+.tw-win.dock-right .tw-head { border-radius: 8px 0 0 0; }
+.tw-ico { font-size: 14px; line-height: 1; }
+.tw-title { font-size: 12.5px; font-weight: 600; color: #dfe7f3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tw-spacer { flex: 1; }
+.tw-btns { display: flex; align-items: center; gap: 2px; }
+.tw-btn {
+  background: none; border: none; color: #9aa5b1;
+  width: 24px; height: 24px; line-height: 1;
+  font-size: 13px; cursor: pointer; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.tw-btn:hover { background: #263042; color: #e6edf3; }
+.tw-btn[data-act="close"]:hover { background: #7a2230; color: #ffd9dd; }
+
+.tw-body { flex: 1; min-height: 0; display: flex; border-radius: 0 0 8px 8px; overflow: hidden; background: #0f1419; }
+.tw-win.dock-left .tw-body { border-radius: 0 0 8px 0; }
+.tw-win.dock-right .tw-body { border-radius: 0 0 0 8px; }
+.tw-frame { flex: 1; width: 100%; height: 100%; border: none; background: #0f1419; display: block; }
+.tw-win.is-dragging, .tw-win.is-resizing { opacity: 0.96; }
+
+/* 八向缩放手柄：透明但留出热区 */
+.tw-rz { position: absolute; z-index: 3; touch-action: none; }
+.tw-rz-n  { top: -3px; left: 8px; right: 8px; height: 7px; cursor: ns-resize; }
+.tw-rz-s  { bottom: -3px; left: 8px; right: 8px; height: 7px; cursor: ns-resize; }
+.tw-rz-e  { right: -3px; top: 8px; bottom: 8px; width: 7px; cursor: ew-resize; }
+.tw-rz-w  { left: -3px; top: 8px; bottom: 8px; width: 7px; cursor: ew-resize; }
+.tw-rz-ne { right: -3px; top: -3px; width: 14px; height: 14px; cursor: nesw-resize; }
+.tw-rz-nw { left: -3px; top: -3px; width: 14px; height: 14px; cursor: nwse-resize; }
+.tw-rz-se { right: -3px; bottom: -3px; width: 14px; height: 14px; cursor: nwse-resize; }
+.tw-rz-sw { left: -3px; bottom: -3px; width: 14px; height: 14px; cursor: nesw-resize; }
+.tw-win.dock-left .tw-rz-n,
+.tw-win.dock-left .tw-rz-s,
+.tw-win.dock-left .tw-rz-w,
+.tw-win.dock-left .tw-rz-nw,
+.tw-win.dock-left .tw-rz-ne,
+.tw-win.dock-left .tw-rz-sw { display: none; }
+.tw-win.dock-right .tw-rz-n,
+.tw-win.dock-right .tw-rz-s,
+.tw-win.dock-right .tw-rz-e,
+.tw-win.dock-right .tw-rz-ne,
+.tw-win.dock-right .tw-rz-nw,
+.tw-win.dock-right .tw-rz-se { display: none; }
+.tw-win.is-max .tw-rz { display: none; }
+
+/* 最小化后的胶囊条 */
+.tw-minbar {
+  position: absolute; left: 12px; bottom: 12px;
+  display: flex; flex-wrap: wrap; gap: 6px;
+  max-width: min(70vw, 720px);
+  z-index: 9010;
+}
+.tw-minbar.hidden { display: none; }
+.tw-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #1a2130; color: #cfdbea;
+  border: 1px solid #33405a; border-radius: 999px;
+  padding: 5px 12px 5px 9px; font-size: 12px; cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.tw-chip:hover { background: #24304a; border-color: #4f8cff; color: #fff; }
+.tw-chip-ico { font-size: 13px; }
+
+/* 工具选择面板（Ctrl/⌘+Shift+K） */
+.tw-palette {
+  position: absolute;
+  width: min(420px, calc(100vw - 24px));
+  background: #12161b;
+  border: 1px solid #2d3540;
+  border-radius: 10px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  z-index: 9020;
+  animation: tw-in 0.12s ease-out;
+}
+.tw-palette.hidden { display: none; }
+.tw-palette-hd {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; background: #1a2130; border-bottom: 1px solid #262c34;
+  font-size: 12.5px; color: #dfe7f3;
+}
+.tw-palette-grid { padding: 6px; display: flex; flex-direction: column; gap: 4px; max-height: 60vh; overflow: auto; }
+.tw-card {
+  display: flex; align-items: flex-start; gap: 10px;
+  background: none; border: 1px solid transparent; border-radius: 7px;
+  padding: 8px 10px; text-align: left; cursor: pointer; color: #e6edf3;
+}
+.tw-card:hover, .tw-card:focus-visible {
+  background: #1b2434; border-color: #35507f; outline: none;
+}
+.tw-card-ico { font-size: 17px; line-height: 1.2; }
+.tw-card-txt { display: flex; flex-direction: column; gap: 2px; }
+.tw-card-txt b { font-size: 12.5px; font-weight: 600; }
+.tw-card-txt i { font-size: 11.5px; font-style: normal; color: #8b96a3; }
+.tw-palette-ft { padding: 6px 10px; font-size: 11px; color: #6f7b8a; border-top: 1px solid #262c34; background: #10151d; }
+
+/* 顶栏工具箱按钮 */
+#btn-toolbox { position: relative; }
+#btn-toolbox::after {
+  content: ''; position: absolute; top: 6px; right: 6px;
+  width: 5px; height: 5px; border-radius: 50%;
+  background: #4f8cff; opacity: 0; transition: opacity .2s;
+}
+#btn-toolbox.has-open::after { opacity: 1; }
+
+@media (max-width: 640px) {
+  .tw-win, .tw-win.dock-left, .tw-win.dock-right {
+    left: 0 !important; right: 0 !important; width: 100vw !important;
+    top: 56px !important; height: calc(100vh - 56px) !important;
+    border-radius: 0; border-left: none; border-right: none;
+  }
+  .tw-rz { display: none; }
+}

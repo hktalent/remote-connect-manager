@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decoder++ 流水线 · 工具箱</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #161b26; --panel2: #1a1f2e; --line: #2a3040;
+    --fg: #e6e6e6; --dim: #8b95a7; --accent: #4f8cff; --ok: #3ecf8e; --bad: #ff6b6b; --warn: #ffb454;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--fg); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif; height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel2); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 14px; }
+  header .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; }
+  header .spacer { flex: 1; }
+  .wrap { flex: 1; display: flex; min-height: 0; }
+  .col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #col-in { width: 34%; border-right: 1px solid var(--line); }
+  #col-mid { width: 210px; border-right: 1px solid var(--line); background: var(--panel); }
+  #col-out { flex: 1; }
+  .col > .hd { display: flex; align-items: center; gap: 6px; padding: 5px 9px; background: var(--panel2); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+  .col > .hd b { color: var(--fg); font-size: 12.5px; font-weight: 600; }
+  .col > .hd .spacer { flex: 1; }
+  textarea { flex: 1; width: 100%; resize: none; border: 0; background: #0d1117; color: var(--fg);
+    padding: 9px 10px; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  textarea:focus { outline: none; }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border-top: 1px solid var(--line); background: var(--panel); }
+  button.act { background: #22304a; color: #cfe0ff; border: 1px solid #33507e; border-radius: 5px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+  button.act:hover { background: #2c3f61; }
+  button.pri { background: linear-gradient(135deg, #3f7dff, #6aabff); border: 0; color: #fff; }
+  button.act.on { background: #2c3f61; border-color: var(--accent); }
+  select, input[type=text] { background: #0d1117; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; font: 12px ui-monospace, Menlo, monospace; }
+  select:focus, input:focus { outline: none; border-color: var(--accent); }
+  .steps { flex: 1; overflow: auto; padding: 6px; }
+  .step { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; margin-bottom: 6px; font-size: 12px; }
+  .step .t { display: flex; align-items: center; gap: 5px; }
+  .step .t b { font-weight: 600; }
+  .step .t .spacer { flex: 1; }
+  .step .t button { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 12px; padding: 0 2px; }
+  .step .t button:hover { color: var(--fg); }
+  .step .sub { color: var(--dim); font-size: 11px; margin-top: 2px; word-break: break-all; max-height: 34px; overflow: hidden; }
+  .addrow { display: flex; gap: 4px; padding: 6px; border-top: 1px solid var(--line); background: var(--panel); }
+  .addrow select { flex: 1; }
+  .outwrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  pre { margin: 0; padding: 9px 10px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d6e2ff; }
+  #result { flex: 1; }
+  .magic { border-top: 1px solid var(--line); background: var(--panel); max-height: 40%; overflow: auto; }
+  .magic .hd { padding: 5px 9px; font-size: 12px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  .magic .item { padding: 4px 9px; border-top: 1px solid #1f2532; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+  .magic .item i { color: var(--warn); font-style: normal; margin-right: 6px; }
+  .err { color: var(--bad); }
+  .muted { color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧬 Decoder++ 流水线</h1>
+  <span class="tag">编解码链 / 智能解码 / 哈希</span>
+  <span class="spacer"></span>
+  <button class="act" id="btn-run">执行 ⏎</button>
+  <button class="act" id="btn-swap" title="把结果回填到输入">结果 → 输入</button>
+</header>
+<div class="wrap">
+  <div class="col" id="col-in">
+    <div class="hd"><b>输入</b><span class="spacer"></span><span class="muted" id="in-size">0 字符</span></div>
+    <textarea id="input" placeholder="粘贴待处理的数据；也可以把文件拖进来"></textarea>
+    <div class="bar">
+      <button class="act" id="btn-base64in">按 Base64 读入文件</button>
+      <button class="act" id="btn-clear">清空</button>
+    </div>
+  </div>
+
+  <div class="col" id="col-mid">
+    <div class="hd"><b>步骤</b><span class="spacer"></span><span class="muted" id="step-count">0</span></div>
+    <div class="steps" id="steps"></div>
+    <div class="addrow">
+      <select id="add-select"></select>
+      <button class="act pri" id="btn-add">+</button>
+    </div>
+  </div>
+
+  <div class="col" id="col-out">
+    <div class="hd"><b>结果</b><span class="spacer"></span><span class="muted" id="out-size"></span>
+      <button class="act" id="btn-copy">复制</button>
+      <button class="act" id="btn-download">下载</button>
+    </div>
+    <div class="outwrap">
+      <pre id="result"></pre>
+      <div class="magic">
+        <div class="hd"><b style="color:var(--fg)">智能解码</b><span>自动尝试常见编码链</span><span class="spacer" style="flex:1"></span>
+          <button class="act" id="btn-magic">分析</button></div>
+        <div id="magic-list"><div class="item muted">点「分析」查看可能的多层编码结果</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/tools/payload/lib.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const PP = window.PP || {};
+
+  // 每次执行前重新计算，避免步骤之间互相污染
+  const CODECS = ['base64', 'base64url', 'hex', 'url', 'double-url', 'html', 'unicode', 'binary', 'base32', 'base58', 'octal', 'rot13', 'quoted-printable'];
+  const ENC_LABEL = { 'base64': 'Base64', 'base64url': 'Base64URL', 'hex': 'Hex', 'url': 'URL', 'double-url': 'URL×2', 'html': 'HTML 实体',
+    'unicode': 'Unicode 转义', 'binary': '二进制', 'base32': 'Base32', 'base58': 'Base58', 'octal': '八进制', 'rot13': 'ROT13', 'quoted-printable': 'Quoted-Printable' };
+  const HASHES = ['md5', 'sha1', 'sha256', 'sha384', 'sha512', 'crc32'];
+  const WEBCRYPTO_HASH = { sha1: 'SHA-1', sha256: 'SHA-256', sha384: 'SHA-384', sha512: 'SHA-512' };
+
+  const OPS = [
+    { id: 'decode', label: '解码', arg: 'base64', argLabel: '编码' },
+    { id: 'encode', label: '编码', arg: 'base64', argLabel: '编码' },
+    { id: 'hash', label: '哈希', arg: 'sha256', argLabel: '算法' },
+    { id: 'gzip', label: 'Gzip 压缩' },
+    { id: 'gunzip', label: 'Gzip 解压' },
+    { id: 'zlib-inflate', label: 'Zlib 解压' },
+    { id: 'jwt', label: 'JWT 解析' },
+    { id: 'hexdump', label: 'Hexdump (xxd)' },
+    { id: 'upper', label: '转大写' },
+    { id: 'lower', label: '转小写' },
+    { id: 'reverse', label: '反转' },
+    { id: 'trim', label: '去首尾空白' },
+    { id: 'length', label: '统计长度' },
+    { id: 'lines', label: '统计行数' },
+    { id: 'sort', label: '按行排序' },
+    { id: 'uniq', label: '按行去重' },
+    { id: 'replace', label: '替换', argLabel: '查找→替换（a=>b）', arg: 'a=>b' },
+    { id: 'prepend', label: '前缀', argLabel: '文本', arg: '' },
+    { id: 'append', label: '后缀', argLabel: '文本', arg: '' },
+    { id: 'morse', label: '摩斯编码' },
+    { id: 'unmorse', label: '摩斯解码' },
+    { id: 'rot47', label: 'ROT47' },
+  ];
+
+  const state = { steps: [] };
+
+  // ------------------------------------------------------------ 基础工具
+  function bytesToUtf8(bytes) { return new TextDecoder('utf-8', { fatal: false }).decode(bytes); }
+  function utf8ToBytes(s) { return new TextEncoder().encode(s); }
+  function bytesToB64(bytes) {
+    let s = '';
+    bytes.forEach((b) => { s += String.fromCharCode(b); });
+    return btoa(s);
+  }
+  function b64ToBytes(str) {
+    const s = String(str).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : '';
+    const bin = atob(s + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function webcryptoHash(text, alg) {
+    const buf = await crypto.subtle.digest(WEBCRYPTO_HASH[alg], utf8ToBytes(text));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function streamThrough(bytes, Ctor, name) {
+    const ctor = globalThis[Ctor];
+    if (!ctor) throw new Error('当前浏览器不支持 ' + name);
+    const stream = new Blob([bytes]).stream().pipeThrough(new ctor(name));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  const MORSE = {
+    a: '.-', b: '-...', c: '-.-.', d: '-..', e: '.', f: '..-.', g: '--.', h: '....', i: '..', j: '.---', k: '-.-', l: '.-..',
+    m: '--', n: '-.', o: '---', p: '.--.', q: '--.-', r: '.-.', s: '...', t: '-', u: '..-', v: '...-', w: '.--', x: '-..-',
+    y: '-.--', z: '--..', 0: '-----', 1: '.----', 2: '..---', 3: '...--', 4: '....-', 5: '.....', 6: '-....', 7: '--...',
+    8: '---..', 9: '----.', '.': '.-.-.-', ',': '--..--', '?': '..--..', '/': '-..-.', '-': '-....-', '(': '-.--.', ')': '-.--.-',
+  };
+  const MORSE_REV = Object.fromEntries(Object.entries(MORSE).map(([k, v]) => [v, k]));
+  function morseEncode(s) {
+    return s.toLowerCase().split('').map((c) => (c === ' ' ? '/' : (MORSE[c] || ''))).filter(Boolean).join(' ');
+  }
+  function morseDecode(s) {
+    return s.trim().split(/\s+/).map((w) => (w === '/' ? ' ' : (MORSE_REV[w] || '?'))).join('');
+  }
+  function rot47(s) {
+    return s.replace(/[!-~]/g, (c) => String.fromCharCode(33 + ((c.charCodeAt(0) - 33 + 47) % 94)));
+  }
+  function hexdump(s) {
+    const bytes = utf8ToBytes(s);
+    const lines = [];
+    for (let i = 0; i < bytes.length; i += 16) {
+      const chunk = Array.from(bytes.slice(i, i + 16));
+      const off = i.toString(16).padStart(8, '0');
+      const hex = chunk.map((b) => b.toString(16).padStart(2, '0')).join(' ').padEnd(47, ' ');
+      const ascii = chunk.map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('');
+      lines.push(off + '  ' + hex + '  |' + ascii + '|');
+    }
+    return lines.join('\n');
+  }
+
+  // ------------------------------------------------------------ 单步执行
+  async function runStep(text, step) {
+    const op = step.op, arg = step.arg;
+    const pp = PP;
+    switch (op) {
+      case 'encode':
+        if (arg === 'base64url') return btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        if (arg === 'base64') return btoa(unescape(encodeURIComponent(text)));
+        if (arg === 'hex') return Array.from(utf8ToBytes(text)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        if (pp.encodeString) return pp.encodeString(text, arg);
+        throw new Error('不支持的编码 ' + arg);
+      case 'decode':
+        if (arg === 'base64' || arg === 'base64url') {
+          const bytes = b64ToBytes(text);
+          // 解码失败时原样返回可读形式
+          let out = bytesToUtf8(bytes);
+          if (/\uFFFD/.test(out)) out = hexdump(out);
+          return out;
+        }
+        if (arg === 'hex') {
+          const clean = text.replace(/[^0-9a-fA-F]/g, '');
+          const bytes = new Uint8Array((clean.match(/.{1,2}/g) || []).map((h) => parseInt(h, 16)));
+          return bytesToUtf8(bytes);
+        }
+        if (pp.decodeString) return pp.decodeString(text, arg);
+        throw new Error('不支持的解码 ' + arg);
+      case 'hash':
+        if (arg === 'md5' || arg === 'crc32') return pp.hashString ? pp.hashString(text, arg) : '⚠ 缺少 lib.js';
+        return webcryptoHash(text, arg);
+      case 'gzip': {
+        const out = await streamThrough(utf8ToBytes(text), 'CompressionStream', 'gzip');
+        return bytesToB64(out);
+      }
+      case 'gunzip': return bytesToUtf8(await streamThrough(b64ToBytes(text), 'DecompressionStream', 'gzip'));
+      case 'zlib-inflate': return bytesToUtf8(await streamThrough(b64ToBytes(text), 'DecompressionStream', 'deflate'));
+      case 'jwt': {
+        if (!pp.jwtDecode) throw new Error('缺少 lib.js');
+        const d = pp.jwtDecode(text.trim());
+        return JSON.stringify(d, null, 2);
+      }
+      case 'hexdump': return hexdump(text);
+      case 'upper': return text.toUpperCase();
+      case 'lower': return text.toLowerCase();
+      case 'reverse': return text.split('').reverse().join('');
+      case 'trim': return text.trim();
+      case 'length': return String(text.length);
+      case 'lines': return String(text.split('\n').length);
+      case 'sort': return text.split('\n').sort().join('\n');
+      case 'uniq': return Array.from(new Set(text.split('\n'))).join('\n');
+      case 'replace': {
+        const [find, repl] = String(arg || '').split('=>');
+        if (!find) return text;
+        return text.split(find).join(repl === undefined ? '' : repl);
+      }
+      case 'prepend': return String(arg || '') + text;
+      case 'append': return text + String(arg || '');
+      case 'morse': return morseEncode(text);
+      case 'unmorse': return morseDecode(text);
+      case 'rot47': return rot47(text);
+      default: return text;
+    }
+  }
+
+  // ------------------------------------------------------------ UI
+  function opById(id) { return OPS.find((o) => o.id === id); }
+
+  function renderSteps() {
+    const box = $('#steps');
+    box.innerHTML = '';
+    if (!state.steps.length) {
+      box.innerHTML = '<div class="muted" style="padding:8px">还没有步骤。下面选一个操作点 + 加入流水线；不选任何步骤时结果 = 输入。</div>';
+    }
+    state.steps.forEach((st, i) => {
+      const op = opById(st.op) || { label: st.op };
+      const div = document.createElement('div');
+      div.className = 'step';
+      const args = op.argLabel
+        ? (st.op === 'decode' || st.op === 'encode'
+          ? '<select data-i="' + i + '">' + CODECS.map((c) => '<option value="' + c + '"' + (st.arg === c ? ' selected' : '') + '>' + ENC_LABEL[c] + '</option>').join('') + '</select>'
+          : st.op === 'hash'
+            ? '<select data-i="' + i + '">' + HASHES.map((h) => '<option value="' + h + '"' + (st.arg === h ? ' selected' : '') + '>' + h.toUpperCase() + '</option>').join('') + '</select>'
+            : '<input type="text" data-i="' + i + '" value="' + String(st.arg == null ? '' : st.arg).replace(/"/g, '&quot;') + '">')
+        : '';
+      div.innerHTML = '<div class="t"><b>' + (i + 1) + '. ' + op.label + '</b><span class="spacer"></span>' +
+        '<button data-up="' + i + '" title="上移">↑</button><button data-down="' + i + '" title="下移">↓</button>' +
+        '<button data-del="' + i + '" title="删除">✕</button></div>' +
+        (args ? '<div style="margin-top:4px">' + args + '</div>' : '') +
+        (st.preview ? '<div class="sub">' + escapeHtml(st.preview) + '</div>' : '');
+      box.appendChild(div);
+    });
+    $('#step-count').textContent = state.steps.length;
+    box.querySelectorAll('[data-del]').forEach((b) => {
+      b.onclick = () => { state.steps.splice(Number(b.dataset.del), 1); renderSteps(); run(); };
+    });
+    box.querySelectorAll('[data-up]').forEach((b) => {
+      b.onclick = () => { const i = Number(b.dataset.up); if (i > 0) { [state.steps[i - 1], state.steps[i]] = [state.steps[i], state.steps[i - 1]]; renderSteps(); run(); } };
+    });
+    box.querySelectorAll('[data-down]').forEach((b) => {
+      b.onclick = () => { const i = Number(b.dataset.down); if (i < state.steps.length - 1) { [state.steps[i + 1], state.steps[i]] = [state.steps[i], state.steps[i + 1]]; renderSteps(); run(); } };
+    });
+    box.querySelectorAll('[data-i]').forEach((el) => {
+      el.onchange = el.oninput = () => { state.steps[Number(el.dataset.i)].arg = el.value; run(); };
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function run() {
+    const input = $('#input').value;
+    $('#in-size').textContent = input.length + ' 字符';
+    let cur = input;
+    let err = null;
+    for (let i = 0; i < state.steps.length; i++) {
+      const st = state.steps[i];
+      try {
+        cur = String(await runStep(cur, st));
+        st.preview = cur.length > 120 ? cur.slice(0, 120) + '…' : cur;
+      } catch (e) {
+        st.preview = '⚠ ' + e.message;
+        err = '第 ' + (i + 1) + ' 步（' + (opById(st.op) || {}).label + '）失败：' + e.message;
+        break;
+      }
+    }
+    renderSteps();
+    const res = $('#result');
+    res.textContent = err ? '⚠ ' + err + '\n\n最后成功的结果：\n' + cur : cur;
+    res.className = err ? 'err' : '';
+    $('#out-size').textContent = cur.length + ' 字符';
+  }
+
+  // ------------------------------------------------------------ 智能解码
+  async function magic() {
+    const input = $('#input').value.trim();
+    const list = $('#magic-list');
+    if (!input) { list.innerHTML = '<div class="item muted">输入为空</div>'; return; }
+    const out = [];
+    if (PP.magicDecode) {
+      try {
+        PP.magicDecode(input, 4).forEach((layer) => out.push([layer.encoding, layer.decoded]));
+      } catch (e) {}
+    }
+    // 额外尝试：hex / gzip / rot47 / 摩斯
+    try {
+      const clean = input.replace(/[^0-9a-fA-F]/g, '');
+      if (clean.length >= 4 && clean.length % 2 === 0) {
+        out.push(['hex', bytesToUtf8(new Uint8Array((clean.match(/.{1,2}/g) || []).map((h) => parseInt(h, 16))))]);
+      }
+    } catch (e) {}
+    if (/^[-./\s]+$/.test(input) && input.length > 3) out.push(['摩斯', morseDecode(input)]);
+    if (/^[!-~]+$/.test(input)) {
+      const r = rot47(input);
+      if (/\s/.test(r) || /[a-zA-Z]{3,}/.test(r)) out.push(['ROT47', r]);
+    }
+    if (PP.jwtDecode && input.split('.').length === 3) {
+      try { out.push(['JWT', JSON.stringify(PP.jwtDecode(input), null, 2)]); } catch (e) {}
+    }
+    // 去重 + 过滤不可读
+    const seen = new Set();
+    const items = out.filter(([k, v]) => {
+      if (!v || typeof v !== 'string') return false;
+      if (/^\uFFFD/.test(v)) return false;
+      const key = k + '|' + v;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    list.innerHTML = items.length
+      ? items.map(([k, v], i) => '<div class="item" data-i="' + i + '"><i>' + escapeHtml(k) + '</i>' + escapeHtml(v.length > 400 ? v.slice(0, 400) + '…' : v) + '</div>').join('')
+      : '<div class="item muted">没有识别出可自动解开的编码</div>';
+    list.querySelectorAll('.item[data-i]').forEach((el) => {
+      el.style.cursor = 'pointer';
+      el.onclick = () => { $('#input').value = items[Number(el.dataset.i)][1]; run(); };
+    });
+  }
+
+  // ------------------------------------------------------------ 初始化
+  const addSel = $('#add-select');
+  OPS.forEach((op) => {
+    const o = document.createElement('option');
+    o.value = op.id;
+    o.textContent = op.label + (op.argLabel ? ' · ' + op.argLabel : '');
+    addSel.appendChild(o);
+  });
+  $('#btn-add').onclick = () => {
+    const op = opById(addSel.value);
+    state.steps.push({ op: op.id, arg: op.arg !== undefined ? op.arg : '' });
+    renderSteps();
+    run();
+  };
+  $('#btn-run').onclick = run;
+  $('#btn-clear').onclick = () => { $('#input').value = ''; run(); };
+  $('#btn-swap').onclick = () => { $('#input').value = $('#result').textContent.replace(/^⚠ [^\n]*\n\n最后成功的结果：\n/, ''); run(); };
+  $('#btn-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText($('#result').textContent); $('#btn-copy').textContent = '已复制'; } catch (e) {}
+    setTimeout(() => { $('#btn-copy').textContent = '复制'; }, 1200);
+  };
+  $('#btn-download').onclick = () => {
+    const blob = new Blob([$('#result').textContent], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'decoded.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  };
+  $('#btn-magic').onclick = magic;
+  $('#input').addEventListener('input', () => { $('#in-size').textContent = $('#input').value.length + ' 字符'; });
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+  });
+
+  // 拖文件进来
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    const buf = new Uint8Array(await f.arrayBuffer());
+    // 可打印则当文本，否则给 base64
+    const txt = bytesToUtf8(buf);
+    $('#input').value = /\uFFFD/.test(txt.slice(0, 200)) ? bytesToB64(buf) : txt;
+    run();
+  });
+
+  // 预置一个示例链路：Base64 解码 → Hexdump
+  window.__decoderReady = true;
+  renderSteps();
+  run();
+})();
+</script>
+</body>
+</html>

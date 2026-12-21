@@ -25,6 +25,10 @@ RUN if [ ! -f web/hktdist/index.html ]; then \
       echo "web/hktdist 缺失：先执行 ./up.sh --hkt（需要 node/npm），或恢复 git 里的产物" >&2; \
       exit 1; \
     fi \
+    && if [ ! -f web/tools/cyberchef/index.html ] || [ ! -f web/tools/payload/lib.js ]; then \
+      echo "web/tools 缺失：先执行 ./scripts/toolsets.sh（或 ./up.sh --tools）生成工具箱产物" >&2; \
+      exit 1; \
+    fi \
     && CGO_ENABLED=0 GOFLAGS=-mod=vendor go build -o remote-connect-manager .
 
 # docker CLI（只有客户端，不含 dockerd）：云隧道回连的「外部执行」模式用它 docker exec

@@ -451,6 +451,34 @@ The left edge carries a drawer with [Hack-Tools](https://github.com/LasCC/Hack-T
 - `↗` opens it in its own tab if you need more room.
 - **Resize**: drag the thin handle on the panel's right edge (the cursor turns into `↔`) to widen or narrow it — 260 px up to 96% of the viewport; double-click the handle to go back to the 420 px default. The width is remembered in `localStorage`.
 
+### Toolbox (floating layer: CyberChef / JWT / Payload Playground / Decoder++)
+
+A `🧰 Toolbox` button on the toolbar (or `Ctrl`/`⌘`+`Shift`+`K`) opens a launcher, and every tool opens in a **floating window** that can be dragged, resized from all eight edges, minimized, maximized, or docked to the left/right edge exactly like the Hack-Tools drawer.
+
+| Tool | What it is | How it is integrated |
+| --- | --- | --- |
+| 🧪 CyberChef | [gchq/CyberChef](https://github.com/gchq/CyberChef) — the data-manipulation workbench | the official release zip is unpacked into `web/tools/cyberchef/` (served at `/tools/cyberchef/`) |
+| 🔑 JWT | First-party decoder/verifier | hand-written single page (`tools-src/jwt/`): decodes header/payload, verifies HS*/RS*/PS*/ES* with WebCrypto or a JWKS URL, signs tokens, builds `alg=none` and expired variants |
+| 🎯 Payload Playground | [payload-playground](https://www.npmjs.com/package/payload-playground) (MIT) generators | the npm package is bundled for the browser with esbuild into `/tools/payload/lib.js`; the UI in `tools-src/payload/` drives 24 generators plus ~16 utilities |
+| 🧬 Decoder++ pipeline | A Decoder++-style decode pipeline | hand-written page (`tools-src/decoder/`): chained encode/decode/hash/gzip/JWT/hexdump steps, plus automatic multi-layer decoding |
+
+Nothing here is a copy-pasted snapshot: versions are pinned in `toolsets.version`, and `scripts/toolsets.sh` rebuilds everything from upstream on demand.
+
+```bash
+./scripts/toolsets.sh            # fill in whatever is missing (skips tools already at the pinned version)
+./scripts/toolsets.sh --force    # rebuild all (CyberChef is ~80 MB to download)
+./scripts/toolsets.sh --only jwt # rebuild a single tool
+./up.sh --tools                  # image build + forced toolbox refresh
+```
+
+- The artifacts land in `web/tools/` and are **gitignored** (CyberChef alone unpacks to ~80 MB, far too large for the repo). `./up.sh` starts the script automatically when they are missing, and the Dockerfile fails the build with a hint instead of shipping a broken toolbox.
+- `main.go` serves `/tools` from disk (`registerToolsRoutes`) rather than `//go:embed`, so the binary stays small; entry HTML is `no-cache`, hashed assets are cached for a week. `.wasm`/`.woff2`/`.map` MIME types are registered explicitly.
+- The floating layer lives at z-index 9000+, above the session view (3000–4600) and the upload overlay, and it is re-parented into `document.fullscreenElement` so it also works while a session is full-screen.
+- Window geometry, dock side and width are stored in `localStorage` (`rcm.tw.geo`, `rcm.tw.dockWidth`); the iframe is only loaded on first open; dragging temporarily sets `pointer-events: none` on the iframe so the pointer never gets swallowed.
+- Keys: drag the title bar to move, drag any edge/corner to resize, `⇤` dock left (cycle left → right → floating), `⛶` maximize, `—` minimize to a chip in the bottom-left, `✕` close, `Esc` minimizes the window that has focus.
+
+> The Payload Playground website itself is closed-source and sends `frame-ancestors 'self'`, so it cannot be embedded; the generators come from its MIT npm package instead. Decoder++ is a Qt desktop app (GPL), so this project ships a compatible web pipeline rather than embedding Qt in the container.
+
 ### Internationalization
 
 The UI ships with Chinese and English. The `EN` / `中` button in the toolbar switches instantly and the choice is stored in `localStorage`; static labels use `data-i18n` keys, dynamically rendered text is matched against a phrase dictionary, and anything not yet translated falls back to Chinese rather than showing a key.
@@ -550,8 +578,13 @@ remote-connect-manager/
 │   └── testutil/               # in-memory SSH / SFTP servers for unit tests
 ├── scripts/hktdist.sh          # builds web/hktdist from upstream LasCC/HackTools
 ├── hktdist.version             # upstream tag to pin (latest = query the newest release)
+├── scripts/toolsets.sh         # builds web/tools (CyberChef / Payload Playground / JWT / Decoder++)
+├── toolsets.version            # pinned upstream versions for the toolbox
+├── tools-src/                  # first-party toolbox pages (jwt / decoder / payload shim + esbuild config)
 ├── web/
 │   ├── hktdist/                # generated Hack-Tools build (do not edit by hand)
+│   ├── tools/                  # generated toolbox artifacts, gitignored (see scripts/toolsets.sh)
+│   ├── js/toolbox.js           # floating window layer (drag / resize / dock / minimize)
 │   ├── index.html              # page structure
 │   ├── css/style.css
 │   ├── js/app.js               # cards, config dialog, key dialog, session and screenshot logic

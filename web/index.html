@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.title">远程连接管理器</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<link rel="stylesheet" href="/css/style.css?v=20261215l">
+<link rel="stylesheet" href="/css/style.css?v=20261221a">
 </head>
 <body>
 <div id="app">
@@ -16,6 +16,7 @@
       <button id="btn-netcat" class="btn-secondary" data-i18n="top.netcat">网络监听</button>
       <button id="btn-rsh" class="btn-secondary" data-i18n="top.rsh" title="cloudflared 隧道 + GitHub Actions 回连 bash">云回连</button>
       <button id="btn-scripts" class="btn-secondary" data-i18n="top.scripts">应急排查</button>
+      <button id="btn-toolbox" class="btn-secondary" data-i18n="top.toolbox" data-i18n-title="top.toolboxTitle" title="工具箱：CyberChef / JWT / Payload Playground / Decoder++（Ctrl+Shift+K）">🧰 工具箱</button>
       <button id="btn-keys" class="btn-secondary" data-i18n="top.keys">密钥管理</button>
       <button id="btn-users" class="btn-secondary hidden" data-i18n="top.users">帐号管理</button>
       <button id="btn-lang" class="btn-secondary" title="Language / 语言">EN</button>
@@ -806,5 +807,6 @@ clear"></textarea>
 <script src="/js/netgraph.js?v=20261215b"></script>
 <script src="/js/auth.js?v=20261215b"></script>
 <script src="/js/app.js?v=20261215i"></script>
+<script src="/js/toolbox.js?v=20261221a"></script>
 </body>
 </html>

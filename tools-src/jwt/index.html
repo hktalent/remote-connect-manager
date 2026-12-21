@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JWT 解码 · 工具箱</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #161b26; --panel2: #1a1f2e; --line: #2a3040;
+    --fg: #e6e6e6; --dim: #8b95a7; --accent: #4f8cff; --ok: #3ecf8e; --bad: #ff6b6b; --warn: #ffb454;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--fg); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif; height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel2); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 14px; }
+  header .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; }
+  header .spacer { flex: 1; }
+  .tabs { display: flex; gap: 2px; padding: 6px 12px 0; background: var(--panel2); }
+  .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 6px 12px; font-size: 12.5px; cursor: pointer; }
+  .tabs button.on { color: #fff; border-bottom-color: var(--accent); }
+  .pane { flex: 1; overflow: auto; padding: 10px 12px; display: none; }
+  .pane.on { display: block; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .box > .hd { display: flex; align-items: center; gap: 6px; padding: 5px 9px; background: var(--panel2); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+  .box > .hd b { color: var(--fg); font-weight: 600; font-size: 12.5px; }
+  .box > .hd .spacer { flex: 1; }
+  textarea, input[type=text], select {
+    width: 100%; background: #0d1117; color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
+    padding: 6px 8px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  textarea { resize: vertical; min-height: 92px; border: 0; border-radius: 0; }
+  textarea:focus, input:focus, select:focus { outline: none; border-color: var(--accent); }
+  pre { padding: 8px 10px; margin: 0; white-space: pre-wrap; word-break: break-all; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d6e2ff; min-height: 60px; }
+  .tokwrap { background: #0d1117; border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 10px; font: 12.5px/1.6 ui-monospace, Menlo, monospace; word-break: break-all; }
+  .seg-h { color: #ff7b72; } .seg-p { color: #79c0ff; } .seg-s { color: #a5d6ff; }
+  .acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  button.act { background: #22304a; color: #cfe0ff; border: 1px solid #33507e; border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  button.act:hover { background: #2c3f61; }
+  button.pri { background: linear-gradient(135deg, #3f7dff, #6aabff); border: 0; color: #fff; }
+  .row { display: flex; gap: 8px; align-items: center; margin: 7px 0; }
+  .row > label { width: 90px; flex: 0 0 auto; color: var(--dim); font-size: 12px; }
+  .status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
+  .status.ok { color: var(--ok); border-color: rgba(62,207,142,.4); background: rgba(62,207,142,.08); }
+  .status.bad { color: var(--bad); border-color: rgba(255,107,107,.4); background: rgba(255,107,107,.08); }
+  .status.warn { color: var(--warn); border-color: rgba(255,180,84,.4); background: rgba(255,180,84,.08); }
+  .claims { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .claims th, .claims td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .claims th { color: var(--dim); font-weight: 500; width: 130px; }
+  .muted { color: var(--dim); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔑 JWT 解码 / 校验 / 签发</h1>
+  <span class="tag">自建 · 无需外网</span>
+  <span class="spacer"></span>
+  <span class="status" id="hdr-status">等待输入</span>
+</header>
+<div class="tabs">
+  <button class="on" data-pane="decode">解码 / 校验</button>
+  <button data-pane="build">签发 / 改造</button>
+</div>
+
+<!-- ------------------------------------------------------------ 解码 -->
+<section class="pane on" id="pane-decode">
+  <div class="tokwrap" id="token-view"><span class="muted">粘贴 JWT 到下面，三段会分别着色显示</span></div>
+  <textarea id="token" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature"></textarea>
+  <div class="acts" style="margin:8px 0 12px">
+    <button class="act pri" id="btn-decode">解码</button>
+    <button class="act" id="btn-sample">示例 token</button>
+    <button class="act" id="btn-clear">清空</button>
+    <span class="muted">支持 JWS（三段）/ JWE（五段只解 header）</span>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <div class="hd"><b>Header</b><span class="spacer"></span><button class="act" data-copy="header">复制</button></div>
+      <pre id="header-out">—</pre>
+    </div>
+    <div class="box">
+      <div class="hd"><b>Payload</b><span class="spacer"></span><button class="act" data-copy="payload">复制</button></div>
+      <pre id="payload-out">—</pre>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:10px">
+    <div class="hd"><b>声明（Claims）</b><span class="spacer"></span><span class="muted" id="claim-hint"></span></div>
+    <div style="padding:6px 8px"><table class="claims" id="claims"><tbody><tr><td class="muted">解码后显示 iat / nbf / exp 的可读时间与状态</td></tr></tbody></table></div>
+  </div>
+
+  <div class="box" style="margin-top:10px">
+    <div class="hd"><b>签名校验</b><span class="spacer"></span><span class="muted">HS* 用密钥；RS*/ES*/PS* 用 JWKS 或公钥</span></div>
+    <div style="padding:8px 10px">
+      <div class="row"><label>密钥 / JWKS</label><input type="text" id="secret" placeholder="HMAC 密钥，或 https://issuer/.well-known/jwks.json，或 PEM/JWK"></div>
+      <div class="row"><label></label><div class="acts">
+        <button class="act pri" id="btn-verify">校验签名</button>
+        <button class="act" id="btn-jwks">从 token 的 iss 取 JWKS</button>
+        <span class="status" id="verify-status">未校验</span>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------------ 签发 -->
+<section class="pane" id="pane-build">
+  <div class="grid">
+    <div class="box">
+      <div class="hd"><b>Header / Payload</b><span class="spacer"></span><button class="act" id="btn-fill">填入当前解码内容</button></div>
+      <div style="padding:8px 10px">
+        <div class="row"><label>alg</label>
+          <select id="b-alg">
+            <option>HS256</option><option>HS384</option><option>HS512</option><option value="none">none</option>
+          </select>
+        </div>
+        <div class="row"><label>kid</label><input type="text" id="b-kid" placeholder="可选"></div>
+        <div class="row" style="align-items:flex-start"><label>payload</label>
+          <textarea id="b-payload" style="min-height:150px;border:1px solid var(--line);border-radius:5px">{&#10;  "sub": "1001",&#10;  "role": "user",&#10;  "iat": 1766000000,&#10;  "exp": 1766003600&#10;}</textarea>
+        </div>
+        <div class="row"><label>密钥</label><input type="text" id="b-secret" placeholder="HS* 签名密钥"></div>
+        <div class="acts" style="margin-top:6px">
+          <button class="act pri" id="btn-sign">签名生成</button>
+          <button class="act" id="btn-none">alg=none 版</button>
+          <button class="act" id="btn-expired">iat/exp 改到过去</button>
+          <button class="act" id="btn-copy-build">复制 token</button>
+        </div>
+      </div>
+    </div>
+    <div class="box">
+      <div class="hd"><b>输出</b><span class="spacer"></span><span class="muted">仅在已授权测试中使用</span></div>
+      <pre id="build-out">—</pre>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+  // ------------------------------------------------------------- 工具
+  function b64uDecode(str) {
+    const s = String(str).replace(/-/g, '+').replace(/_/g, '/');
+    const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : '';
+    const bin = atob(s + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  }
+  function b64uEncodeBytes(bytes) {
+    let s = '';
+    bytes.forEach((b) => { s += String.fromCharCode(b); });
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64uEncodeStr(str) { return b64uEncodeBytes(new TextEncoder().encode(str)); }
+  function b64uDecodeBytes(str) {
+    const s = String(str).replace(/-/g, '+').replace(/_/g, '/');
+    const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : '';
+    const bin = atob(s + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function fmtTime(sec) {
+    if (typeof sec !== 'number' || !isFinite(sec)) return '—';
+    const d = new Date(sec * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function rel(sec) {
+    const delta = sec - Math.floor(Date.now() / 1000);
+    const abs = Math.abs(delta);
+    const unit = abs > 86400 ? [Math.round(abs / 86400), '天'] : abs > 3600 ? [Math.round(abs / 3600), '小时'] : [Math.round(abs / 60), '分钟'];
+    return delta >= 0 ? unit[0] + ' ' + unit[1] + '后' : unit[0] + ' ' + unit[1] + '前';
+  }
+  function setStatus(el, text, kind) {
+    el.textContent = text;
+    el.className = 'status' + (kind ? ' ' + kind : '');
+  }
+  function pretty(obj) {
+    try { return JSON.stringify(obj, null, 2); } catch (e) { return String(obj); }
+  }
+
+  // --------------------------------------------------------- 解码主流程
+  let lastDecoded = null;
+  const ALG_HASH = { HS256: 'SHA-256', HS384: 'SHA-384', HS512: 'SHA-512' };
+
+  function decode() {
+    const raw = $('#token').value.trim().replace(/^Bearer\s+/i, '');
+    if (!raw) { setStatus($('#hdr-status'), '等待输入'); return; }
+    const parts = raw.split('.');
+    if (parts.length < 2) { setStatus($('#hdr-status'), '不是 JWT', 'bad'); return; }
+    let header, payload = null;
+    try { header = JSON.parse(b64uDecode(parts[0])); }
+    catch (e) { $('#header-out').textContent = '⚠ header 解码失败：' + e.message; setStatus($('#hdr-status'), 'header 无效', 'bad'); return; }
+    if (parts.length >= 2 && parts[1]) {
+      try { payload = JSON.parse(b64uDecode(parts[1])); }
+      catch (e) { $('#payload-out').textContent = b64uDecode(parts[1]) + '\n\n⚠ 不是 JSON：' + e.message; }
+    }
+    lastDecoded = { raw: raw, parts: parts, header: header, payload: payload };
+    $('#header-out').textContent = pretty(header);
+    if (payload) $('#payload-out').textContent = pretty(payload);
+
+    $('#token-view').innerHTML = parts.map((p, i) =>
+      '<span class="' + (i === 0 ? 'seg-h' : i === 1 ? 'seg-p' : 'seg-s') + '">' + p.replace(/</g, '&lt;') + '</span>'
+    ).join('<span class="muted">.</span>');
+
+    // claims 表
+    const tb = $('#claims').querySelector('tbody');
+    tb.innerHTML = '';
+    const now = Math.floor(Date.now() / 1000);
+    const rows = [];
+    if (payload) {
+      const keys = ['iss', 'sub', 'aud', 'jti', 'scope', 'iat', 'nbf', 'exp'];
+      keys.forEach((k) => {
+        if (payload[k] === undefined) return;
+        let val = payload[k];
+        if (['iat', 'nbf', 'exp'].includes(k) && typeof val === 'number') {
+          val = fmtTime(val) + '（' + rel(val) + '，' + val + '）';
+        } else if (typeof val === 'object') val = JSON.stringify(val);
+        rows.push([k, val]);
+      });
+      Object.keys(payload).forEach((k) => { if (!keys.includes(k)) rows.push([k, typeof payload[k] === 'object' ? JSON.stringify(payload[k]) : String(payload[k])]); });
+    }
+    if (!rows.length) rows.push(['—', '没有可解析的 payload']);
+    rows.forEach(([k, v]) => {
+      const tr = document.createElement('tr');
+      const th = document.createElement('td'); th.textContent = k; th.className = 'mono';
+      const td = document.createElement('td'); td.textContent = v;
+      tr.appendChild(th); tr.appendChild(td); tb.appendChild(tr);
+    });
+
+    // 状态汇总
+    const alg = header.alg;
+    if (alg === 'none') setStatus($('#hdr-status'), 'alg=none（无签名）', 'warn');
+    else if (payload && typeof payload.exp === 'number' && payload.exp < now) setStatus($('#hdr-status'), '已过期', 'bad');
+    else if (payload && typeof payload.nbf === 'number' && payload.nbf > now) setStatus($('#hdr-status'), '尚未生效', 'warn');
+    else setStatus($('#hdr-status'), '解码成功' + (alg ? ' · ' + alg : ''), 'ok');
+    $('#claim-hint').textContent = lastDecoded ? lastDecoded.parts.length + ' 段' : '';
+  }
+
+  // --------------------------------------------------------- 签名校验
+  async function importHmac(secret, alg) {
+    return crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: ALG_HASH[alg] }, false, ['verify']);
+  }
+  function pemToDer(pem) {
+    const body = pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+    const bin = atob(body);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  }
+  const RS_ALGS = { RS256: ['RSASSA-PKCS1-v1_5', 'SHA-256'], RS384: ['RSASSA-PKCS1-v1_5', 'SHA-384'], RS512: ['RSASSA-PKCS1-v1_5', 'SHA-512'],
+    PS256: ['RSA-PSS', 'SHA-256'], PS384: ['RSA-PSS', 'SHA-384'], PS512: ['RSA-PSS', 'SHA-512'],
+    ES256: ['ECDSA', 'SHA-256'], ES384: ['ECDSA', 'SHA-384'], ES512: ['ECDSA', 'SHA-512'] };
+
+  async function verifyWithKey(keyInput, alg, kid) {
+    const signingInput = lastDecoded.parts[0] + '.' + lastDecoded.parts[1];
+    const sig = b64uDecodeBytes(lastDecoded.parts[2] || '');
+    const data = new TextEncoder().encode(signingInput);
+
+    if (alg && alg.startsWith('HS')) {
+      const key = await importHmac(keyInput, alg);
+      return crypto.subtle.verify('HMAC', key, sig, data);
+    }
+    // RS/PS/ES：keyInput 可以是 JWK JSON、PEM、或 JWKS URL
+    let jwk = null, pem = null;
+    const trimmed = keyInput.trim();
+    if (trimmed.startsWith('{')) {
+      const parsed = JSON.parse(trimmed);
+      const keys = parsed.keys || [parsed];
+      jwk = keys.find((k) => !kid || k.kid === kid) || keys[0];
+    } else if (trimmed.includes('BEGIN')) {
+      pem = trimmed;
+    } else if (/^https?:\/\//.test(trimmed)) {
+      const res = await fetch(trimmed, { credentials: 'omit' });
+      if (!res.ok) throw new Error('JWKS 拉取失败 HTTP ' + res.status);
+      const jwks = await res.json();
+      const keys = jwks.keys || [];
+      jwk = keys.find((k) => (kid ? k.kid === kid : true)) || keys[0];
+      if (!jwk) throw new Error('JWKS 里没有匹配的 key');
+    }
+    if (!ALG_HASH[alg] && !RS_ALGS[alg]) throw new Error('不支持的算法 ' + alg);
+    const [name, hash] = RS_ALGS[alg] || [];
+    const params = name === 'RSA-PSS'
+      ? { name: name, hash: hash, saltLength: hash === 'SHA-256' ? 32 : hash === 'SHA-384' ? 48 : 64 }
+      : { name: name, hash: hash };
+    const key = jwk
+      ? await crypto.subtle.importKey('jwk', jwk, params, false, ['verify'])
+      : await crypto.subtle.importKey('spki', pemToDer(pem), params, false, ['verify']);
+    const sigToUse = name === 'ECDSA' ? rawEcdsaToDer(sig) : sig;
+    return crypto.subtle.verify(params, key, sigToUse, data);
+  }
+
+  // WebCrypto 的 ECDSA 用原始 r||s，JWT 也是原始格式；这里保留原始格式（多数浏览器实现如此）
+  function rawEcdsaToDer(sig) { return sig; }
+
+  $('#btn-verify').onclick = async () => {
+    if (!lastDecoded) decode();
+    if (!lastDecoded) return;
+    const alg = lastDecoded.header.alg;
+    const keyInput = $('#secret').value.trim();
+    if (alg === 'none') { setStatus($('#verify-status'), 'alg=none 无需校验（高危）', 'warn'); return; }
+    if (!keyInput) { setStatus($('#verify-status'), '请先填密钥 / JWKS', 'warn'); return; }
+    try {
+      const ok = await verifyWithKey(keyInput, alg, lastDecoded.header.kid);
+      setStatus($('#verify-status'), ok ? '签名有效' : '签名不匹配', ok ? 'ok' : 'bad');
+    } catch (e) {
+      setStatus($('#verify-status'), '校验失败：' + e.message, 'bad');
+    }
+  };
+
+  $('#btn-jwks').onclick = async () => {
+    if (!lastDecoded) decode();
+    const iss = lastDecoded && lastDecoded.payload && lastDecoded.payload.iss;
+    if (!iss) { setStatus($('#verify-status'), 'token 里没有 iss', 'warn'); return; }
+    const url = iss.replace(/\/$/, '') + '/.well-known/jwks.json';
+    $('#secret').value = url;
+    setStatus($('#verify-status'), '已填入 ' + url + '，点「校验签名」', 'ok');
+  };
+
+  // ------------------------------------------------------------- 签发
+  async function buildToken() {
+    const alg = $('#b-alg').value;
+    const kid = $('#b-kid').value.trim();
+    const payloadText = $('#b-payload').value.trim();
+    const secret = $('#b-secret').value;
+    let payload;
+    try { payload = JSON.parse(payloadText); } catch (e) { $('#build-out').textContent = '⚠ payload 不是合法 JSON：' + e.message; return; }
+    if (typeof payload !== 'object' || Array.isArray(payload)) { $('#build-out').textContent = '⚠ payload 必须是 JSON 对象'; return; }
+    const header = { alg: alg, typ: 'JWT' };
+    if (kid) header.kid = kid;
+    const h = b64uEncodeStr(JSON.stringify(header));
+    const p = b64uEncodeStr(JSON.stringify(payload));
+    const data = h + '.' + p;
+    if (alg === 'none') { $('#build-out').textContent = data + '.'; return; }
+    if (!secret) { $('#build-out').textContent = '⚠ HS* 需要密钥'; return; }
+    try {
+      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: ALG_HASH[alg] }, false, ['sign']);
+      const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data)));
+      $('#build-out').textContent = data + '.' + b64uEncodeBytes(sig);
+    } catch (e) { $('#build-out').textContent = '⚠ 签名失败：' + e.message; }
+  }
+  $('#btn-sign').onclick = buildToken;
+  $('#btn-none').onclick = () => { $('#b-alg').value = 'none'; $('#btn-sign').click(); };
+  $('#btn-expired').onclick = () => {
+    try {
+      const o = JSON.parse($('#b-payload').value);
+      const now = Math.floor(Date.now() / 1000);
+      o.iat = now - 7200; o.exp = now - 3600;
+      $('#b-payload').value = JSON.stringify(o, null, 2);
+    } catch (e) {}
+  };
+  $('#btn-copy-build').onclick = async () => {
+    try { await navigator.clipboard.writeText($('#build-out').textContent); $('#btn-copy-build').textContent = '已复制'; } catch (e) {}
+    setTimeout(() => { $('#btn-copy-build').textContent = '复制 token'; }, 1200);
+  };
+  $('#btn-fill').onclick = () => {
+    if (!lastDecoded) decode();
+    if (!lastDecoded) return;
+    $('#b-payload').value = JSON.stringify(lastDecoded.payload || {}, null, 2);
+    if (lastDecoded.header.kid) $('#b-kid').value = lastDecoded.header.kid;
+    if (ALG_HASH[lastDecoded.header.alg]) $('#b-alg').value = lastDecoded.header.alg;
+  };
+
+  // ------------------------------------------------------------- 交互
+  $$('.tabs button').forEach((b) => {
+    b.onclick = () => {
+      $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+      $$('.pane').forEach((p) => p.classList.toggle('on', p.id === 'pane-' + b.dataset.pane));
+    };
+  });
+  $('#btn-decode').onclick = decode;
+  $('#btn-clear').onclick = () => {
+    $('#token').value = ''; $('#header-out').textContent = '—'; $('#payload-out').textContent = '—';
+    $('#token-view').innerHTML = '<span class="muted">粘贴 JWT 到下面，三段会分别着色显示</span>';
+    setStatus($('#hdr-status'), '等待输入'); setStatus($('#verify-status'), '未校验');
+  };
+  $('#btn-sample').onclick = async () => {
+    // 生成一个 HS256 示例，时间用当前时间
+    const now = Math.floor(Date.now() / 1000);
+    $('#b-payload').value = JSON.stringify({ sub: '1001', name: 'demo', role: 'user', iat: now, exp: now + 3600 }, null, 2);
+    $('#b-alg').value = 'HS256';
+    $('#b-secret').value = 'demo-secret';
+    await buildToken();
+    $('#token').value = $('#build-out').textContent.trim();
+    $('#secret').value = 'demo-secret';
+    decode();
+  };
+  $$('[data-copy]').forEach((b) => {
+    b.onclick = async () => {
+      const map = { header: '#header-out', payload: '#payload-out' };
+      try { await navigator.clipboard.writeText($(map[b.dataset.copy]).textContent); b.textContent = '已复制'; } catch (e) {}
+      setTimeout(() => { b.textContent = '复制'; }, 1000);
+    };
+  });
+  $('#token').addEventListener('input', () => { if ($('#token').value.trim().split('.').length >= 2) decode(); });
+  $('#token').addEventListener('paste', () => setTimeout(decode, 0));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# 工具箱（/tools）第三方依赖版本 —— 由 scripts/toolsets.sh 读取
+# latest = 每次构建都向上游查最新 release / 最新 npm 版本
+CYBERCHEF_TAG=v11.7.0
+PAYLOAD_PLAYGROUND_VERSION=1.5.0
+ESBUILD_VERSION=0.25.10
+
+# 自研页面（tools-src 下，随仓库提交，脚本只做拷贝）
+JWT_TOOL_VERSION=1
+DECODER_TOOL_VERSION=1

@@ -25,3 +25,6 @@ cmd_e2e_test/
 .DS_Store
 
 .env
+
+# 工具箱产物（scripts/toolsets.sh 从上游拉取/编译，CyberChef 解压约 80MB）
+web/tools/

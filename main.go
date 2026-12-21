@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -30,7 +31,11 @@ import (
 	"remote-connect-manager/internal/vnc"
 )
 
-//go:embed web/*
+// 前端静态资源随二进制打包。刻意枚举目录而不是 web/*：
+// web/tools 是 scripts/toolsets.sh 生成的工具箱产物（CyberChef 解压后 80MB），
+// 走磁盘静态目录提供，不进二进制。
+//
+//go:embed web/index.html web/css web/js web/vendor web/hktdist
 var webFS embed.FS
 
 //go:embed README.md README.zh-CN.md
@@ -224,6 +229,10 @@ func main() {
 	}
 
 	// Frontend
+	// 工具箱（CyberChef / JWT / Payload Playground / Decoder++ 流水线）走磁盘目录：
+	// 体积大且由 scripts/toolsets.sh 随时重建，不适合打进二进制。
+	registerToolsRoutes(r)
+
 	r.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if path == "/" {
@@ -399,3 +408,85 @@ func waitServerReady(url string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// 工具箱静态目录（/tools）
+// ---------------------------------------------------------------------------
+
+// registerToolsRoutes 挂载 /tools 静态目录。产物由 scripts/toolsets.sh 生成到
+// web/tools/（不打进二进制，CyberChef 解压后约 80MB），容器里由 Dockerfile 拷进 /app/web。
+func registerToolsRoutes(r *gin.Engine) {
+	// CyberChef 用到 wasm / woff2，解码链用到 .map，都必须给对 MIME 才能正常加载
+	mime.AddExtensionType(".wasm", "application/wasm")
+	mime.AddExtensionType(".woff2", "font/woff2")
+	mime.AddExtensionType(".ttf", "font/ttf")
+	mime.AddExtensionType(".map", "application/json")
+	mime.AddExtensionType(".mjs", "application/javascript")
+	mime.AddExtensionType(".gz", "application/gzip")
+	mime.AddExtensionType(".br", "application/x-brotli")
+	mime.AddExtensionType(".webmanifest", "application/manifest+json")
+
+	root := locateToolsDir()
+	if root == "" {
+		// 产物缺失时给一个能自己看懂的页面，而不是白屏
+		r.GET("/tools/*filepath", func(c *gin.Context) {
+			c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+			c.Data(http.StatusServiceUnavailable, "text/html; charset=utf-8", []byte(toolsMissingPage))
+		})
+		log.Printf("未找到工具箱产物（web/tools）：先执行 ./scripts/toolsets.sh（或 ./up.sh --tools）")
+		return
+	}
+	tools := r.Group("/tools", func(c *gin.Context) {
+		p := c.Request.URL.Path
+		if strings.HasSuffix(p, ".html") || strings.HasSuffix(p, "/") {
+			// 入口页永远拿最新的，避免升级后浏览器还开着旧壳
+			c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+		} else {
+			// 资源文件名随上游版本变化，可以放心长缓存，避免每次打开重下 80MB
+			c.Header("Cache-Control", "public, max-age=604800")
+		}
+		c.Next()
+	})
+	tools.StaticFS("/", http.Dir(root))
+	log.Printf("工具箱静态目录：%s", root)
+}
+
+// locateToolsDir 找 web/tools：优先当前工作目录，其次可执行文件旁边的 web/tools
+func locateToolsDir() string {
+	candidates := []string{filepath.Join("web", "tools")}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "web", "tools"))
+	}
+	for _, dir := range candidates {
+		st, err := os.Stat(dir)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		// 至少要有一份产物，否则等于没装
+		if _, err := os.Stat(filepath.Join(dir, ".toolsets.json")); err != nil {
+			if _, err2 := os.Stat(filepath.Join(dir, "cyberchef", "index.html")); err2 != nil {
+				continue
+			}
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			return abs
+		}
+		return dir
+	}
+	return ""
+}
+
+const toolsMissingPage = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>工具箱产物缺失</title>
+<style>body{background:#0f1419;color:#e6e6e6;font:14px/1.7 -apple-system,"PingFang SC",sans-serif;padding:32px}
+code{background:#1a1f2e;border:1px solid #2a3040;border-radius:4px;padding:1px 6px;font-family:ui-monospace,Menlo,monospace}
+h1{font-size:16px;margin-bottom:10px}p{margin:8px 0;color:#c9d3e0}pre{background:#0d1117;border:1px solid #2a3040;border-radius:6px;padding:10px;overflow:auto}</style>
+</head><body>
+<h1>🧰 工具箱产物还没生成</h1>
+<p>四个离线工具（CyberChef / JWT / Payload Playground / Decoder++ 流水线）由脚本从上游拉取并编译，产物不进仓库。</p>
+<pre>./scripts/toolsets.sh          # 缺什么补什么
+./scripts/toolsets.sh --force  # 全部重拉（CyberChef 约 80MB）
+./up.sh --tools                # 或构建镜像时一起处理</pre>
+<p>产物目录：<code>web/tools/</code>（已加入 .gitignore）。</p>
+</body></html>
+`
