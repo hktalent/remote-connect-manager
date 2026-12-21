@@ -544,6 +544,7 @@ SSH 会话里点 `🕸`，程序会在该主机上只读采集实时连接（`ho
 - **单二进制 + 内嵌前端**：`go build` 出一个可执行文件，前端资源打包在二进制内。
 - **可团队共用**：多帐号体系（管理员创建普通帐号、PBKDF2 密码哈希、按帐号隔离连接 / 密钥 / 脚本 / 截图），也可按帐号选择共享管理员工作区。
 - **键盘友好**：卡片支持 `Tab` / 方向键导航与 `Enter` 直开，空闲时直接输入数字即可按 IP 秒筛配置。
+- **内置工具箱**：CyberChef、JWT 解码/校验、Payload Playground、Decoder++ 风格流水线都以浮动窗口呈现，可拖动、缩放、停靠，任意界面（含会话全屏）随时唤出。
 
 ## 技术栈
 
@@ -558,43 +559,6 @@ SSH 会话里点 `🕸`，程序会在该主机上只读采集实时连接（`ho
 | 前端 | 原生 JS、xterm.js 5.3（含 canvas 渲染器用于截图）、noVNC、guacamole-common-js |
 | 存储 | 帐号与工作区：`data/users.json` + `data/workspaces/<帐号ID>/`（JSON 文件 + 截图文件） |
 | 部署 | Docker 多阶段构建 + docker compose |
-
-## 目录结构
-
-```
-remote-connect-manager/
-├── main.go                     # 路由、embed 前端、启动时自动导入 ~/.ssh 密钥
-├── internal/
-│   ├── auth/                   # 多帐号：登录会话、帐号管理、工作区隔离
-│   ├── config/                 # 连接配置 CRUD（JSON 持久化，按工作区隔离）
-│   ├── keys/                   # 密钥库：扫描、生成、导入、编辑、加载签名器
-│   ├── ssh/                    # SSH WebSocket + PTY 透传
-│   ├── sftp/                   # SFTP 文件管理 API（列表 / 上传 / 下载 / 建目录 / 删除）
-│   ├── tunnel/                 # SSH 端口转发（正向 ssh -L / 反向 ssh -R）
-│   ├── vnc/                    # VNC WebSocket 裸转发
-│   ├── rdp/                    # RDP / Telnet：guacd 握手与双向透传
-│   ├── rdpdrive/               # RDP 共享盘浏览与下载 API
-│   ├── netcat/                 # Web Netcat：端口监听、规则应答、反弹 shell 终端、LDAP/Redis/RMI/HTTP 应答
-│   ├── screenshot/             # 截图落盘与旧图清理
-│   └── testutil/               # 单元测试用的内存 SSH / SFTP 服务端
-├── scripts/toolsets.sh         # 生成 web/tools（CyberChef / Payload Playground / JWT / Decoder++）
-├── toolsets.version            # 工具箱上游版本（钉版本）
-├── tools-src/                  # 自研工具箱页面（jwt / decoder / payload 的 shim 与 esbuild 配置）
-├── web/
-│   ├── tools/                  # 工具箱产物（gitignore，由 scripts/toolsets.sh 生成）
-│   ├── js/toolbox.js           # 浮动窗口图层（拖动 / 缩放 / 停靠 / 最小化）
-│   ├── index.html              # 页面结构
-│   ├── css/style.css
-│   ├── js/app.js               # 卡片、配置弹窗、密钥弹窗、会话与截图逻辑
-│   └── vendor/                 # xterm / noVNC / guacamole 本地化依赖
-├── data/                       # 运行时数据（配置、截图、密钥），首次启动自动创建
-├── payloads/                   # 随镜像发布的内置 Exp 载荷（首次启动复制到 data/netcat-payloads/）
-├── vendor/                     # Go 依赖（离线构建）
-├── .github/workflows/release.yml  # 推 v* 标签自动编译三平台二进制并发布
-├── Dockerfile
-├── docker-compose.yml
-└── start.sh
-```
 
 ## 编译
 

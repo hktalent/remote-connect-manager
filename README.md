@@ -543,6 +543,7 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 - **Single binary with embedded frontend**: `go build` produces one executable with the frontend packaged inside.
 - **Team ready**: multi-account with admin-created users, PBKDF2 password hashing and per-account workspaces (connections / keys / scripts / screenshots), or an opt-in shared workspace.
 - **Keyboard friendly**: cards support `Tab` / arrow-key navigation and `Enter` to open; with nothing open, just type digits to filter configs by IP.
+- **Built-in toolbox**: CyberChef, a JWT decoder/verifier, Payload Playground and a Decoder++-style pipeline open as draggable, resizable, dockable floating windows over any screen — including a full-screen session.
 
 ## Tech stack
 
@@ -557,46 +558,6 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 | Frontend | vanilla JS, xterm.js 5.3 (with the canvas renderer used for screenshots), noVNC, guacamole-common-js |
 | Storage | Accounts and workspaces: `data/users.json` + `data/workspaces/<account-id>/` (JSON files + screenshots) |
 | Deployment | Docker multi-stage build + docker compose |
-
-## Layout
-
-```
-remote-connect-manager/
-├── main.go                     # routes, embedded frontend, auto-import of ~/.ssh keys at startup
-├── internal/
-│   ├── auth/                   # multi-account: sessions, account management, workspace isolation
-│   ├── config/                 # connection config CRUD (JSON persistence, per workspace)
-│   ├── keys/                   # key store: scan, generate, import, edit, load signer
-│   ├── ssh/                    # SSH WebSocket + PTY passthrough
-│   ├── sftp/                   # SFTP file API (list / upload / download / mkdir / remove)
-│   ├── tunnel/                 # SSH port forwarding (local ssh -L / remote ssh -R)
-│   ├── vnc/                    # VNC WebSocket raw forwarding
-│   ├── rdp/                    # RDP / Telnet: guacd handshake and bidirectional passthrough
-│   ├── rdpdrive/               # RDP shared drive browse and download API
-│   ├── netcat/                 # Web Netcat: listeners, rule responses, reverse-shell terminal, LDAP/Redis/RMI/HTTP responses
-│   ├── screenshot/             # screenshot persistence and old-image cleanup
-│   └── testutil/               # in-memory SSH / SFTP servers for unit tests
-├── scripts/hktdist.sh          # builds web/hktdist from upstream LasCC/HackTools
-├── hktdist.version             # upstream tag to pin (latest = query the newest release)
-├── scripts/toolsets.sh         # builds web/tools (CyberChef / Payload Playground / JWT / Decoder++)
-├── toolsets.version            # pinned upstream versions for the toolbox
-├── tools-src/                  # first-party toolbox pages (jwt / decoder / payload shim + esbuild config)
-├── web/
-│   ├── hktdist/                # generated Hack-Tools build (do not edit by hand)
-│   ├── tools/                  # generated toolbox artifacts, gitignored (see scripts/toolsets.sh)
-│   ├── js/toolbox.js           # floating window layer (drag / resize / dock / minimize)
-│   ├── index.html              # page structure
-│   ├── css/style.css
-│   ├── js/app.js               # cards, config dialog, key dialog, session and screenshot logic
-│   └── vendor/                 # vendored xterm / noVNC / guacamole dependencies
-├── data/                       # runtime data (config, screenshots, keys), created on first start
-├── payloads/                   # built-in Exp payloads shipped with the image (copied to data/netcat-payloads/ on first start)
-├── vendor/                     # Go dependencies (offline build)
-├── .github/workflows/release.yml  # pushing a v* tag builds three platforms and publishes a release
-├── Dockerfile
-├── docker-compose.yml
-└── start.sh
-```
 
 ## Building
 
