@@ -66,6 +66,8 @@ function startApp() {
     if (s && s.toggleFill) s.toggleFill();
   });
   document.getElementById('btn-about').addEventListener('click', openAboutModal);
+  document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
+  document.getElementById('settings-save').addEventListener('click', saveSettings);
   // 聊天室（顶栏常驻，固定频道）：与会话工具条上的按服务器聊天互不干扰
   const chatRoomBtn = document.getElementById('btn-chat-room');
   if (chatRoomBtn) {
@@ -218,6 +220,8 @@ function clipboardFiles(cd) {
 async function loadConnections() {
   const res = await fetch('/api/connections');
   connections = await res.json();
+  // 卡片幻灯需要每条连接的历史截图；一次请求拿全，避免 N 个卡片发 N 个请求
+  if (window.RCMShots) await window.RCMShots.loadAll();
   // 监听卡片也要跟连接卡片一起展示，这里顺带拉一次监听状态
   try {
     const nres = await fetch('/api/netcat/listeners');
@@ -227,6 +231,9 @@ async function loadConnections() {
 }
 
 function renderCards() {
+  // 3D 卡片墙里卡片被搬到别的容器，重渲染前先退出来
+  window.dispatchEvent(new CustomEvent('rcm:cards-before-render'));
+  if (window.RCMShots) window.RCMShots.stopAll();
   const grid = document.getElementById('card-grid');
   grid.innerHTML = '';
   connections.forEach(conn => {
@@ -281,6 +288,8 @@ function renderCards() {
 
     card.addEventListener('click', () => openSession(conn));
     grid.appendChild(card);
+    // 缩略图接上历史截图幻灯（没有历史时自动保持图标态）
+    if (window.RCMShots) window.RCMShots.attach(card, conn.id, conn.screenshot);
   });
   renderNcCards(grid);
   // 重新渲染后保持当前数字筛选状态
@@ -1139,8 +1148,8 @@ async function closeSession() {
   // 但连接失败/超时的会话截出来只是错误提示，不能拿它覆盖原来的好图。
   if (canSnapshot(sess)) {
     try {
-      const path = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
-      if (path) updateCardBackground(sess.conn.id, path);
+      const up = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
+      applyShotResult(sess.conn.id, up);
     } catch (e) {}
   }
 
@@ -2250,7 +2259,8 @@ async function uploadScreenshot(connId, dataUrl) {
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return data.screenshot || null;
+    // keep === 0 时后端不落盘、path 为空：卡片要退回类型图标
+    return { path: data.screenshot || '', keep: Number.isFinite(data.keep) ? data.keep : null };
   } catch (e) {
     return null;
   }
@@ -2266,8 +2276,39 @@ function canSnapshot(sess) {
 // 立即截图上传并把该连接卡片背景换成新图
 async function refreshCardBackground(sess) {
   if (!canSnapshot(sess)) return;
-  const path = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
-  if (path) updateCardBackground(sess.conn.id, path);
+  const up = await uploadScreenshot(sess.conn.id, snapshotDataUrl(sess));
+  applyShotResult(sess.conn.id, up);
+}
+
+// 上传结果 → 卡片：正常路径换新图并插入幻灯；keep=0 或已清空时退回图标
+function applyShotResult(connId, up) {
+  if (!up) return;
+  if (up.keep !== null && window.RCMShots) RCMShots.setKeep(up.keep);
+  if (up.keep === 0) {
+    dropCardScreenshot(connId);
+    return;
+  }
+  if (!up.path) return;
+  updateCardBackground(connId, up.path);
+  if (window.RCMShots) RCMShots.onNewShot(connId, up.path);
+}
+
+// 把卡片退回到「无截图」图标态（设置里关掉了截图保留时用）
+function dropCardScreenshot(connId) {
+  const card = document.querySelector(`.card[data-id="${CSS.escape(connId)}"]`);
+  if (card) {
+    card.classList.add('no-screenshot');
+    const bg = card.querySelector('.card-bg');
+    if (bg) {
+      bg.querySelectorAll('.card-slide').forEach((n) => n.remove());
+      bg.style.backgroundImage = '';
+      const badge = card.querySelector('.card-type-badge');
+      const t = badge ? badge.textContent.trim().toLowerCase() : '';
+      bg.dataset.typeIcon = t === 'vnc' ? '🖱' : t === 'rdp' ? '🪟' : '🖥';
+    }
+  }
+  const c = connections.find((x) => x.id === connId);
+  if (c) c.screenshot = '';
 }
 
 function updateCardBackground(connId, path) {
@@ -2397,6 +2438,69 @@ async function openAboutModal(force) {
 
 function closeAboutModal() {
   document.getElementById('about-modal').classList.add('hidden');
+}
+
+// ====== 设置：历史截图保留张数 / 3D 卡片墙速度 ======
+const WALL_SPEED_KEY = 'rcm.wallSpeed';
+
+async function openSettingsModal() {
+  document.getElementById('settings-modal').classList.remove('hidden');
+  const keepInput = document.getElementById('settings-shot-keep');
+  const speedInput = document.getElementById('settings-wall-speed');
+  const status = document.getElementById('settings-status');
+  status.textContent = '';
+  status.classList.remove('is-error');
+  speedInput.value = String(window.RCMWall ? RCMWall.speed() : 4.5);
+  try {
+    const res = await fetch('/api/settings', { cache: 'no-store' });
+    if (res.ok) {
+      const d = await res.json();
+      keepInput.value = String(d.screenshot_keep);
+      if (d.max_screenshot_keep) keepInput.max = String(d.max_screenshot_keep);
+    }
+  } catch (e) { /* 读不到就先留空，保存时会报错 */ }
+}
+
+function closeSettingsModal() {
+  document.getElementById('settings-modal').classList.add('hidden');
+}
+
+async function saveSettings() {
+  const keepInput = document.getElementById('settings-shot-keep');
+  const speedInput = document.getElementById('settings-wall-speed');
+  const status = document.getElementById('settings-status');
+  const raw = keepInput.value.trim();
+  const max = parseInt(keepInput.max, 10) || 200;
+  if (raw === '' || !/^\d+$/.test(raw)) {
+    status.textContent = t('settings.badKeep');
+    status.classList.add('is-error');
+    return;
+  }
+  const keep = Math.max(0, Math.min(max, parseInt(raw, 10)));
+  const speed = Math.max(0, Math.min(30, parseFloat(speedInput.value) || 0));
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screenshot_keep: keep }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    if (window.RCMShots) {
+      RCMShots.setKeep(d.screenshot_keep);
+      if (d.screenshot_keep === 0) RCMShots.dropAll();
+    }
+    try { localStorage.setItem(WALL_SPEED_KEY, String(speed)); } catch (e) { /* 隐私模式忽略 */ }
+    if (window.RCMWall) RCMWall.setSpeed(speed);
+    status.textContent = t('settings.saved');
+    status.classList.remove('is-error');
+    // 重新拉一遍连接与历史截图：裁掉的文件、被清空的 screenshot 字段都要反映到卡片上
+    await loadConnections();
+    setTimeout(closeSettingsModal, 600);
+  } catch (e) {
+    status.textContent = t('settings.saveFail') + ': ' + e.message;
+    status.classList.add('is-error');
+  }
 }
 
 document.addEventListener('i18n:changed', () => {

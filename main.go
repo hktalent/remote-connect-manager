@@ -25,6 +25,7 @@ import (
 	"remote-connect-manager/internal/rsh"
 	"remote-connect-manager/internal/screenshot"
 	"remote-connect-manager/internal/scripts"
+	"remote-connect-manager/internal/settings"
 	sftpx "remote-connect-manager/internal/sftp"
 	"remote-connect-manager/internal/ssh"
 	"remote-connect-manager/internal/tunnel"
@@ -83,6 +84,9 @@ func main() {
 	}
 	if err := screenshot.Init(dataDir); err != nil {
 		log.Fatalf("init screenshot dir: %v", err)
+	}
+	if err := settings.Init(dataDir); err != nil {
+		log.Fatalf("init settings dir: %v", err)
 	}
 	if err := rdpdrive.Ensure(); err != nil {
 		log.Printf("init rdp drive dir: %v", err)
@@ -149,6 +153,10 @@ func main() {
 
 		api.GET("/connections/:id/screenshot", config.GetScreenshotURL)
 		api.POST("/connections/:id/screenshot", config.UploadScreenshot)
+		api.GET("/connections/:id/screenshots", config.ListScreenshots)
+		api.GET("/screenshots", config.ListAllScreenshots)
+		api.GET("/settings", config.GetSettings)
+		api.PUT("/settings", config.UpdateSettings)
 
 		api.GET("/keys", keys.ListKeys)
 		api.POST("/keys/generate", keys.GenerateKey)

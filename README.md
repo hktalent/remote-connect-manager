@@ -56,6 +56,9 @@ When you maintain a handful of Kali / Linux / Windows machines, configuration en
 
 - SSH / VNC / RDP / Telnet are registered uniformly: name, host, port, username, resolution, authentication method.
 - Card grid layout; when a screenshot exists it is used as the card background, otherwise a type icon is shown.
+- **Screenshot history slideshow**: every card shows the last frame of that connection, then keeps rotating through the older frames with 14 randomly picked CSS transitions (fade, four-way slide, zoom in/out, flip X/Y, wipe, iris, blur, spin, glitch). Two stacked layers cross-fade so there is no flash of empty card. Each card starts on its own offset so a wall of cards never blinks in sync; the cycle pauses while the tab is hidden.
+- **Screenshot retention**: `30` frames per connection by default, kept on disk under `workspaces/<ws>/screenshots/<connID>_<nanoseconds>.png`. Change it in the ⚙ settings dialog (`0` = keep nothing at all: uploads are dropped, existing files are deleted and cards fall back to the type icon). Lowering the number prunes immediately; `POST /api/connections/:id/screenshot` returns the effective `keep` so the UI can react.
+- **3D card wall (hold `Ctrl` for ~0.65s)**: the cards are moved — same DOM nodes, so click-to-connect, ⚙ edit and ✕ delete keep working — onto a rotating cylinder (`rotateY(...) translateZ(...)` per card, `preserve-3d` ring). It spins slowly on its own (default 4.5°/s, configurable or set to 0 in settings), pauses while you hover a card, drags to spin, wheel zooms the radius, `←/→` nudge, `Esc`/✕ exits, and clicking a card opens the session and leaves the wall. Back-facing cards are hidden via `backface-visibility`, re-render exits the wall first so no node is ever lost.
 - Each card offers "edit configuration" and "delete" at the top-right; clicking the card opens the session window.
 - Connections that are in use are highlighted and tagged "running", so you can tell which ones are active.
 
@@ -867,7 +870,10 @@ Every `/api/*` route except `/api/auth/*`, plus every `/ws/*` route, requires a 
 | PUT/DELETE | `/api/users/:id` | admin: enable/disable, reset password, toggle shared workspace, delete |
 | GET | `/api/connections` | connection list (without passwords / private keys) |
 | GET/POST | `/api/connections`, `/api/connections/:id` | list / create / update / delete config |
-| GET/POST | `/api/connections/:id/screenshot` | get screenshot URL / upload a screenshot (`{"data":"data:image/jpeg;base64,..."}`) |
+| GET/POST | `/api/connections/:id/screenshot` | get screenshot URL / upload a screenshot (`{"data":"data:image/jpeg;base64,..."}`; the POST response also carries the effective `keep`) |
+| GET | `/api/connections/:id/screenshots` | that connection's screenshot history, newest first (`{"screenshots":[…],"keep":30}`) |
+| GET | `/api/screenshots` | screenshot history for every connection in the workspace at once (`{"items":{connID:[…]},"keep":30}`), so the card grid issues one request instead of N |
+| GET/PUT | `/api/settings` | workspace settings: `screenshot_keep` (0–200, `0` = keep no screenshots; saving prunes existing files immediately) |
 | GET | `/api/keys`, `/api/keys/:name`, `/api/keys/:name/public` | key list / private key detail / public key |
 | POST | `/api/keys/generate`, `/api/keys/import`, `/api/keys/scan` | generate / import / scan keys |
 | PUT/DELETE | `/api/keys/:name` | edit (including rename) / delete a key |

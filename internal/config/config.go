@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"remote-connect-manager/internal/auth"
 	"remote-connect-manager/internal/screenshot"
+	"remote-connect-manager/internal/settings"
 )
 
 type Connection struct {
@@ -336,7 +338,8 @@ func UploadScreenshot(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	path, err := saveScreenshot(ws, id, body.Data)
+	keep := settings.Load(ws).ScreenshotKeep
+	path, err := saveScreenshot(ws, id, body.Data, keep)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -345,10 +348,103 @@ func UploadScreenshot(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"screenshot": path})
+	// keep == 0 时 path 为空：前端据此把卡片背景退回图标
+	c.JSON(http.StatusOK, gin.H{"screenshot": path, "keep": keep})
 }
 
-func saveScreenshot(ws, id, data string) (string, error) {
+func saveScreenshot(ws, id, data string, keep int) (string, error) {
 	// 前端可能提交 png 或 jpeg 的 data URL，统一交由 screenshot 包解析
-	return screenshot.SaveScreenshotData(ws, id, data)
+	return screenshot.SaveScreenshotData(ws, id, data, keep)
+}
+
+// ListScreenshots 返回某条连接的历史截图（从新到旧），供卡片幻灯切换用
+func ListScreenshots(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
+	id := c.Param("id")
+	if _, err := GetConnectionByID(ws, id); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+		return
+	}
+	names := screenshot.List(ws, id)
+	urls := make([]string, len(names))
+	for i, n := range names {
+		urls[i] = screenshot.URL(n)
+	}
+	c.JSON(http.StatusOK, gin.H{"screenshots": urls, "keep": settings.Load(ws).ScreenshotKeep})
+}
+
+// ListAllScreenshots 一次把整个工作区所有连接的历史截图返回，避免首页 N 个卡片发 N 个请求
+func ListAllScreenshots(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
+	conns, err := loadAll(ws)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	items := make(map[string][]string, len(conns))
+	for _, conn := range conns {
+		names := screenshot.List(ws, conn.ID)
+		if len(names) == 0 {
+			continue
+		}
+		urls := make([]string, len(names))
+		for i, n := range names {
+			urls[i] = screenshot.URL(n)
+		}
+		items[conn.ID] = urls
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "keep": settings.Load(ws).ScreenshotKeep})
+}
+
+// GetSettings 读取工作区设置
+func GetSettings(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
+	s := settings.Load(ws)
+	c.JSON(http.StatusOK, gin.H{"screenshot_keep": s.ScreenshotKeep, "max_screenshot_keep": settings.MaxScreenshotKeep})
+}
+
+// UpdateSettings 修改工作区设置；改小保留张数（或改成 0）会立刻裁剪已有截图
+func UpdateSettings(c *gin.Context) {
+	ws := auth.WorkspaceID(c)
+	var body struct {
+		ScreenshotKeep *int `json:"screenshot_keep"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	s := settings.Load(ws)
+	if body.ScreenshotKeep != nil {
+		s.ScreenshotKeep = settings.Normalize(*body.ScreenshotKeep)
+	}
+	if err := settings.Save(ws, s); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	// 立刻按新配置裁剪，并把已被裁掉最新图的连接清空字段
+	screenshot.PruneAll(ws, s.ScreenshotKeep)
+	clearMissingScreenshots(ws)
+	c.JSON(http.StatusOK, gin.H{"screenshot_keep": s.ScreenshotKeep, "max_screenshot_keep": settings.MaxScreenshotKeep})
+}
+
+// clearMissingScreenshots 把库里指向已不存在文件的 screenshot 字段清空
+func clearMissingScreenshots(ws string) {
+	conns, err := loadAll(ws)
+	if err != nil {
+		return
+	}
+	changed := false
+	for i := range conns {
+		if conns[i].Screenshot == "" {
+			continue
+		}
+		name := filepath.Base(strings.TrimPrefix(conns[i].Screenshot, "/screenshots/"))
+		if _, err := os.Stat(screenshot.FilePath(ws, name)); err != nil {
+			conns[i].Screenshot = ""
+			changed = true
+		}
+	}
+	if changed {
+		_ = saveAll(ws, conns)
+	}
 }

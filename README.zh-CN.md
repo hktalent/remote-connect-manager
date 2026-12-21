@@ -57,6 +57,9 @@ docker run -d --name remote-connect-manager \
 
 - SSH / VNC / RDP / Telnet 四种类型统一登记：名称、主机、端口、用户名、分辨率、认证方式。
 - 卡片网格展示；有截图时用最后界面图作背景，没有截图时显示类型图标。
+- **历史截图幻灯**：卡片先显示这条连接最后一次的画面，然后在这几张历史图之间轮播，14 种 CSS 过渡随机挑（淡入、四向滑动、缩放进出、XY 翻转、擦除、圆形展开、模糊、旋转、故障抖动）。两层叠着交替，切换过程中不会出现空卡片；每张卡片的起播时间各自错开，整墙卡片不会齐刷刷一起闪，标签页在后台时暂停。
+- **截图保留张数**：默认每条连接留 `30` 张，落盘在 `workspaces/<工作区>/screenshots/<连接ID>_<纳秒>.png`。在顶栏 ⚙ 设置里改（`0` = 一张都不留：上传直接丢弃、已有文件删除、卡片退回类型图标）。改小会立刻裁掉多余文件；上传接口会回带生效的 `keep`，前端据此即时反应。
+- **3D 卡片墙（长按 Ctrl 约 0.65 秒）**：卡片被搬到一圈会自转的圆柱上（每张卡 `rotateY(...) translateZ(...)`，整环 `preserve-3d`），**搬的是同一批 DOM 节点**，所以点击进连接、⚙ 编辑、✕ 删除全都照旧。默认慢速自转 4.5°/秒（设置里可改，填 0 就只靠鼠标），鼠标悬停某张卡时暂停，可拖动旋转、滚轮缩放半径、`←/→` 微调、`Esc` 或 ✕ 退出；点卡片直接开会话并退出墙。背面朝向的卡片用 `backface-visibility` 隐藏；重新渲染卡片前会自动退出墙，不会弄丢节点。
 - 卡片右上角提供「编辑配置」「删除」；点击卡片打开会话窗口。
 - 会话中的连接卡片会高亮并标注「运行中」，用来区分正在使用的连接。
 
@@ -869,7 +872,10 @@ data/
 | PUT/DELETE | `/api/users/:id` | 管理员：停用启用 / 重置密码 / 切换共享工作区 / 删除 |
 | GET | `/api/connections` | 连接列表（不含密码 / 私钥） |
 | GET/POST | `/api/connections`、`/api/connections/:id` | 查询 / 新建 / 修改 / 删除配置 |
-| GET/POST | `/api/connections/:id/screenshot` | 取截图地址 / 上传截图（`{"data":"data:image/jpeg;base64,..."}`） |
+| GET/POST | `/api/connections/:id/screenshot` | 取截图地址 / 上传截图（`{"data":"data:image/jpeg;base64,..."}`，响应里还带生效的 `keep`） |
+| GET | `/api/connections/:id/screenshots` | 该连接的历史截图（新→旧，`{"screenshots":[…],"keep":30}`） |
+| GET | `/api/screenshots` | 一次拿到整个工作区所有连接的历史截图（`{"items":{连接ID:[…]},"keep":30}`），卡片墙只发一次请求 |
+| GET/PUT | `/api/settings` | 工作区设置：`screenshot_keep`（0–200，`0` 表示不保留截图；保存时立刻裁剪已有文件） |
 | GET | `/api/keys`、`/api/keys/:name`、`/api/keys/:name/public` | 密钥列表 / 私钥详情 / 公钥 |
 | POST | `/api/keys/generate`、`/api/keys/import`、`/api/keys/scan` | 生成 / 导入 / 扫描密钥 |
 | PUT/DELETE | `/api/keys/:name` | 编辑（含改名）/ 删除密钥 |
