@@ -485,6 +485,16 @@ SSH 会话里点 `🕸`，程序会在该主机上只读采集实时连接（`ho
 
 > Payload Playground 官网闭源且带 `frame-ancestors 'self'`，不能 iframe 嵌入，所以改用它的 MIT npm 包生成器；Decoder++ 是 Qt 桌面程序（GPL），本项目提供的是等价的网页流水线，而不是把 Qt 塞进容器。
 
+### 命令行版自动升级（服务模式）
+
+浏览器访问的服务版同样能自我升级，分三种情况：
+
+- **独立运行的二进制**（`./remote-connect-manager -data ...`，不在容器里）：与桌面版同一套流程 —— 胶囊 `⬆ vX.Y.Z` → 下载 `remote-connect-manager_<版本>_<goos>_<goarch>` 包 → 校验 → 「立即重启并升级」。脚本等旧进程退出后把新二进制覆盖到原路径（临时文件 `.rcm-new`），再**带着原来的命令行参数和环境变量**重新拉起（`PORT`、`RCM_DATA_DIR`、`GUACD_ADDR`、`RCM_DRIVE_PATH`、`SSH_SCAN_DIR`、`TUNNEL_PORT_BASE/MAX`、`NETCAT_PUBLIC_HOST`、`RCM_UPDATE_REPO`），所以端口和数据目录都跟升级前一致。
+- **被服务管理器托管（systemd / launchd）**：设 `RCM_NO_RELAUNCH=1`（systemd 会自动提供 `INVOCATION_ID`，同样生效），脚本只替换文件，由服务管理器重启；也可以用 `RCM_RESTART_CMD` 指定自己的重启命令（如 `systemctl --user restart rcm`），脚本照办。
+- **容器内**：镜像没法自己替换，弹窗会说明原因，并把按钮换成「复制升级命令」（`docker compose pull && docker compose up -d`）。`GET /api/version` 会返回 `mode: "container"`、`installable: false`。
+
+整个升级只动可执行文件（macOS 是 `.app`），不碰数据目录；替换失败会自动回滚。
+
 ### 多语言（中 / 英）
 
 界面内置中文与英文，工具栏的 `EN` / `中` 按钮即时切换，选择记在 `localStorage`。静态文案走 `data-i18n` 键，动态渲染出来的文案按中文短语词典精确匹配替换，尚未翻译的会原样保留中文，不会出现裸露的 key。
@@ -860,6 +870,9 @@ data/
 | --- | --- | --- |
 | `PORT` | `8080` | 监听端口（Docker compose 里映射为宿主机 `8088`） |
 | `RCM_UPDATE_REPO` | `hktalent/remote-connect-manager` | 桌面版自动升级检查用的 GitHub 仓库 |
+| `RCM_RESTART_CMD` | – | 升级脚本用它替代默认的自我重启（如 `systemctl --user restart rcm`） |
+| `RCM_NO_RELAUNCH` | – | 设为 `1` 时只替换文件，由服务管理器重启（systemd 会被自动识别） |
+| `RCM_IN_CONTAINER` | 自动识别 | 手动指定容器模式（`1` / `0`），用于检测不到 `/.dockerenv` 或 `/proc` 的环境 |
 | `GUACD_ADDR` | `127.0.0.1:4822` | RDP / Telnet 使用的 guacd 地址 |
 | `TUNNEL_PORT_BASE` | `20000` | SSH 端口转发可用区间起点 |
 | `TUNNEL_PORT_MAX` | `20010` | SSH 端口转发可用区间终点（compose 已映射该区间） |
@@ -891,7 +904,7 @@ data/
 | GET/PUT | `/api/settings` | 工作区设置：`screenshot_keep`（0–200，`0` 表示不保留截图；保存时立刻裁剪已有文件） |
 | GET | `/api/version` | 运行版本、模式（`desktop` / `server`）、系统架构与升级仓库 |
 | GET | `/api/update` | 最新 Release 与当前版本比较（缓存 6 小时，`?force=1` 跳过缓存）；返回 `has_update`、`latest`、`notes`、`asset`、`installable` |
-| GET/POST | `/api/update/download` | 下载本平台的桌面安装包（仅桌面模式） |
+| GET/POST | `/api/update/download` | 下载本平台安装包（桌面版 `.app`，或独立运行的命令行版二进制；容器内返回 400） |
 | GET | `/api/update/status` | 下载进度 `{state, percent, bytes, total, verified}` 与安装日志尾部 |
 | POST | `/api/update/apply` | 生成替换脚本、拉起并退出，让新版本接管（桌面模式） |
 | POST | `/api/update/retry` | 下载 / 安装失败后重置为 `idle` |

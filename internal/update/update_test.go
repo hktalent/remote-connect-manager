@@ -49,19 +49,19 @@ func TestAssetForPicksPlatform(t *testing.T) {
 }
 
 func TestRenderScriptsContainSafetyBits(t *testing.T) {
-	darwin := renderScript("darwin", "app", "/Applications/RCM.app", "/tmp/staged/RCM.app", 4242, "/tmp/install.log")
+	darwin := renderScript("darwin", "app", "/Applications/RCM.app", "/tmp/staged/RCM.app", 4242, "/tmp/install.log", "/usr/bin/open \"/Applications/RCM.app\"")
 	for _, want := range []string{"PID=4242", "kill -0", "ditto", "xattr", "/usr/bin/open", "mv \"$APP\" \"$OLD\""} {
 		if !strings.Contains(darwin, want) {
 			t.Fatalf("darwin 脚本缺少 %q:\n%s", want, darwin)
 		}
 	}
-	win := renderScript("windows", "bin", `C:\Apps\rcm.exe`, `C:\Temp\rcm.exe`, 77, `C:\Temp\install.log`)
+	win := renderScript("windows", "bin", `C:\Apps\rcm.exe`, `C:\Temp\rcm.exe`, 77, `C:\Temp\install.log`, `start "" "C:\Apps\rcm.exe" -data C:\Data`)
 	for _, want := range []string{"tasklist", "PID eq 77", "move /Y", "start \"\""} {
 		if !strings.Contains(win, want) {
 			t.Fatalf("windows 脚本缺少 %q:\n%s", want, win)
 		}
 	}
-	linux := renderScript("linux", "bin", "/opt/rcm/rcm", "/tmp/staged/rcm", 9, "/tmp/install.log")
+	linux := renderScript("linux", "bin", "/opt/rcm/rcm", "/tmp/staged/rcm", 9, "/tmp/install.log", `nohup "/opt/rcm/rcm" -data /var/lib/rcm >/dev/null 2>&1 &`)
 	for _, want := range []string{"PID=9", "chmod 755", "mv -f", "nohup"} {
 		if !strings.Contains(linux, want) {
 			t.Fatalf("linux 脚本缺少 %q:\n%s", want, linux)
@@ -152,7 +152,7 @@ func TestLiveDownload(t *testing.T) {
 	if res.Asset == nil {
 		t.Skipf("release %s 没有本平台资产", res.Latest)
 	}
-	DownloadAsset(ctx, *res.Asset)
+	DownloadAsset(*res.Asset)
 	var st DownloadState
 	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -175,4 +175,89 @@ func TestLiveDownload(t *testing.T) {
 	}
 	t.Logf("下载并解包成功：%s（%.1f MB，percent=%d verified=%v）",
 		target, float64(fi.Size())/1024/1024, st.Percent, st.Verified)
+}
+
+// 命令行版：能从 Release 里挑出服务端二进制包，且不会误选桌面版 / 工具箱
+func TestServerAssetFor(t *testing.T) {
+	rel := &Release{Tag: "v1.2.3", Assets: []Asset{
+		{Name: "remote-connect-manager-desktop_1.2.3_linux_amd64.tar.gz", Size: 1},
+		{Name: "remote-connect-manager-toolbox_1.2.3.tar.gz", Size: 2},
+		{Name: "remote-connect-manager_1.2.3_linux_amd64.tar.gz", Size: 3},
+		{Name: "remote-connect-manager_1.2.3_linux_arm64.tar.gz", Size: 4},
+		{Name: "SHA256SUMS", Size: 5},
+	}}
+	a := ServerAssetFor(rel, "linux", "amd64")
+	if a == nil || a.Name != "remote-connect-manager_1.2.3_linux_amd64.tar.gz" {
+		t.Fatalf("选错服务端包：%+v", a)
+	}
+	if a := ServerAssetFor(rel, "windows", "amd64"); a != nil {
+		t.Fatalf("没有对应平台时应为 nil：%+v", a)
+	}
+	if a := AssetFor(rel, "linux", "amd64"); a == nil || a.Size != 1 {
+		t.Fatalf("桌面版选择被影响：%+v", a)
+	}
+}
+
+// 容器里不做自我替换，独立运行的服务端可以
+func TestInstallableByMode(t *testing.T) {
+	t.Setenv("RCM_IN_CONTAINER", "1")
+	Init(t.TempDir(), "1.0.0", false)
+	if Installable() || Mode() != "container" {
+		t.Fatalf("容器内应不可自升级，mode=%s installable=%v", Mode(), Installable())
+	}
+	t.Setenv("RCM_IN_CONTAINER", "0")
+	Init(t.TempDir(), "1.0.0", false)
+	if !Installable() || Mode() != "server" {
+		t.Fatalf("独立服务端应可自升级，mode=%s installable=%v", Mode(), Installable())
+	}
+	Init(t.TempDir(), "1.0.0", true)
+	if !Installable() || Mode() != "desktop" {
+		t.Fatalf("桌面版应可自升级，mode=%s installable=%v", Mode(), Installable())
+	}
+}
+
+// 重启命令要保留原来的启动参数；托管环境交给 systemd，不自己抢进程
+func TestRestartCommand(t *testing.T) {
+	oldArgs := os.Args
+	defer func() { os.Args = oldArgs }()
+	os.Args = []string{"/opt/rcm/rcm", "-data", "/var/lib/rcm", "--port", "8080"}
+
+	t.Setenv("RCM_RESTART_CMD", "")
+	t.Setenv("RCM_NO_RELAUNCH", "")
+	t.Setenv("INVOCATION_ID", "")
+	cmd := restartCommand("bin", "/opt/rcm/rcm")
+	for _, want := range []string{`nohup "/opt/rcm/rcm"`, `"-data"`, `"/var/lib/rcm"`, `"--port"`, `"8080"`, "&"} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("重启命令缺少 %q：%s", want, cmd)
+		}
+	}
+	if strings.Contains(cmd, "--desktop") {
+		t.Fatalf("服务端不应带 --desktop：%s", cmd)
+	}
+
+	t.Setenv("INVOCATION_ID", "abc123") // systemd 托管
+	if got := restartCommand("bin", "/opt/rcm/rcm"); got != "" {
+		t.Fatalf("systemd 下不应自己拉起：%s", got)
+	}
+
+	t.Setenv("INVOCATION_ID", "")
+	t.Setenv("RCM_RESTART_CMD", "systemctl --user restart rcm")
+	if got := restartCommand("bin", "/opt/rcm/rcm"); got != "systemctl --user restart rcm" {
+		t.Fatalf("自定义重启命令未生效：%s", got)
+	}
+}
+
+// 重启命令要带上 PORT 这类环境变量，避免升级后跑回默认端口
+func TestRestartCommandCarriesEnv(t *testing.T) {
+	oldArgs := os.Args
+	defer func() { os.Args = oldArgs }()
+	os.Args = []string{"/opt/rcm/rcm", "-data", "/var/lib/rcm"}
+	t.Setenv("RCM_NO_RELAUNCH", "")
+	t.Setenv("INVOCATION_ID", "")
+	t.Setenv("RCM_RESTART_CMD", "")
+	t.Setenv("PORT", "18099")
+	cmd := restartCommand("bin", "/opt/rcm/rcm")
+	if !strings.Contains(cmd, `PORT="18099" `) {
+		t.Fatalf("PORT 未带到重启命令：%s", cmd)
+	}
 }

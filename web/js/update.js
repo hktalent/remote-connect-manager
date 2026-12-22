@@ -54,7 +54,7 @@
     render();
     // 未登录 / 检查失败时别循环打接口
     timer = setTimeout(() => check(false), 6 * 3600 * 1000);
-    if (status && status.has_update && info && info.mode === 'desktop' && status.installable &&
+    if (status && status.has_update && status.installable &&
         flag(AUTODL_KEY, true) && status.asset) {
       startDownload(true);
     }
@@ -192,7 +192,8 @@
     const cur = esc(status.current || '');
     const latest = esc(status.latest || '');
     const asset = status.asset;
-    const desktop = info && info.mode === 'desktop';
+    // 桌面版与独立运行的服务端二进制都能自我替换；容器内只能提示升级命令
+    const canInstall = !!status.installable;
 
     let html = '<div class="update-versions">'
       + '<span>' + esc(tr('update.current', '当前版本')) + ' <b>v' + cur + '</b></span>'
@@ -209,7 +210,12 @@
     if (asset) {
       html += '<p class="hint">' + esc(tr('update.asset', '本次升级包')) + '：<code>'
         + esc(asset.name) + '</code> ' + esc(fmtSize(asset.size)) + '</p>';
-    } else if (status.has_update) {
+    }
+    if (status.has_update && status.container) {
+      html += '<p class="hint">' + esc(tr('update.containerHint',
+        '当前运行在容器里，镜像无法从容器内部替换：请在宿主机执行下面的命令完成升级。')) + '</p>';
+    }
+    if (!asset && status.has_update) {
       html += '<p class="hint is-error">' + esc(tr('update.noAsset',
         '这次发布没有本平台的桌面安装包，可到 Releases 页面手动下载。')) + '</p>';
     }
@@ -231,7 +237,7 @@
     body.innerHTML = html;
 
     let buttons = '';
-    if (desktop && status.has_update) {
+    if (canInstall && status.has_update) {
       if (dl.state === 'ready') {
         buttons += '<button id="update-apply" class="btn-primary">' + esc(tr('update.restart', '立即重启并升级')) + '</button>';
       } else if (dl.state === 'installing') {

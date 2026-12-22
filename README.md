@@ -484,6 +484,16 @@ Nothing here is a copy-pasted snapshot: versions are pinned in `toolsets.version
 
 > The Payload Playground website itself is closed-source and sends `frame-ancestors 'self'`, so it cannot be embedded; the generators come from its MIT npm package instead. Decoder++ is a Qt desktop app (GPL), so this project ships a compatible web pipeline rather than embedding Qt in the container.
 
+### Auto-update (CLI / server)
+
+The browser-served build upgrades itself too, with three situations handled differently:
+
+- **Standalone binary** (`./remote-connect-manager -data ...`, no container): same flow as the desktop build — pill `⬆ vX.Y.Z` → download the `remote-connect-manager_<version>_<goos>_<goarch>` package → verify → *Restart & install*. The script waits for the old PID to exit, copies the new binary over the old path (keeping a `.rcm-new` temp file), then relaunches it **with the same command-line arguments and runtime env** (`PORT`, `RCM_DATA_DIR`, `GUACD_ADDR`, `RCM_DRIVE_PATH`, `SSH_SCAN_DIR`, `TUNNEL_PORT_BASE/MAX`, `NETCAT_PUBLIC_HOST`, `RCM_UPDATE_REPO`), so the service comes back on the same address and data directory.
+- **Supervised (systemd / launchd / docker health supervisor)**: set `RCM_NO_RELAUNCH=1` (systemd sets `INVOCATION_ID` automatically, which counts too) and the script only replaces the file — your service manager restarts it. Or set `RCM_RESTART_CMD` to your own restart command (e.g. `systemctl --user restart rcm`) and the script runs exactly that.
+- **Container**: the image cannot replace itself, so the dialog explains it and offers a one-click *Copy upgrade command* (`docker compose pull && docker compose up -d`) instead of a download button. `GET /api/version` reports `mode: "container"`, `installable: false`.
+
+Nothing in the data directory is touched: only the executable (or the `.app` on macOS) is replaced, and a failed replacement rolls back.
+
 ### Internationalization
 
 The UI ships with Chinese and English. The `EN` / `中` button in the toolbar switches instantly and the choice is stored in `localStorage`; static labels use `data-i18n` keys, dynamically rendered text is matched against a phrase dictionary, and anything not yet translated falls back to Chinese rather than showing a key.
@@ -858,6 +868,9 @@ The file is re-read on every request, so **editing the JSON directly also works*
 | --- | --- | --- |
 | `PORT` | `8080` | listen port (mapped to host `8088` in docker compose) |
 | `RCM_UPDATE_REPO` | `hktalent/remote-connect-manager` | GitHub repo used by the desktop auto-update check |
+| `RCM_RESTART_CMD` | – | command the upgrade script runs instead of relaunching itself (e.g. `systemctl --user restart rcm`) |
+| `RCM_NO_RELAUNCH` | – | `1` = after replacing, let your service manager restart the process (systemd is detected automatically) |
+| `RCM_IN_CONTAINER` | auto-detected | force container mode (`1` / `0`) when running somewhere detection cannot see `/proc` or `/.dockerenv` |
 | `GUACD_ADDR` | `127.0.0.1:4822` | guacd address used by RDP / Telnet |
 | `TUNNEL_PORT_BASE` | `20000` | start of the SSH port forwarding range |
 | `TUNNEL_PORT_MAX` | `20010` | end of the SSH port forwarding range (compose already maps it) |
@@ -889,7 +902,7 @@ Every `/api/*` route except `/api/auth/*`, plus every `/ws/*` route, requires a 
 | GET/PUT | `/api/settings` | workspace settings: `screenshot_keep` (0–200, `0` = keep no screenshots; saving prunes existing files immediately) |
 | GET | `/api/version` | running version, mode (`desktop` / `server`), os/arch, update repo |
 | GET | `/api/update` | latest release vs current version (cached 6h; `?force=1` skips the cache); returns `has_update`, `latest`, `notes`, `asset`, `installable` |
-| GET/POST | `/api/update/download` | start downloading the desktop asset for this platform (desktop mode only) |
+| GET/POST | `/api/update/download` | start downloading this platform's package (desktop `.app`, or CLI binary when running standalone; 400 inside containers) |
 | GET | `/api/update/status` | download progress `{state, percent, bytes, total, verified}` plus the install log tail |
 | POST | `/api/update/apply` | write the replace script, spawn it and exit so the new build can take over (desktop mode) |
 | POST | `/api/update/retry` | reset a failed download/install back to `idle` |

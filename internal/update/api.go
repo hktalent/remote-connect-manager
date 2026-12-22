@@ -12,11 +12,13 @@ import (
 // VersionInfo 前端启动时拿一次，判断要不要做更新检查
 func VersionInfo(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
-		"version": Current(),
-		"mode":    Mode(),
-		"goos":    goruntime.GOOS,
-		"goarch":  goruntime.GOARCH,
-		"repo":    repoName(),
+		"version":     Current(),
+		"mode":        Mode(),
+		"goos":        goruntime.GOOS,
+		"goarch":      goruntime.GOARCH,
+		"repo":        repoName(),
+		"container":   InContainer(),
+		"installable": Installable(),
 	})
 }
 
@@ -52,13 +54,13 @@ func Download(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "这次发布没有本平台的桌面版安装包"})
 		return
 	}
-	if !desktopMode {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "服务端模式请用 docker 镜像或官方二进制包升级"})
+	if !Installable() {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "运行在容器里，无法在容器内替换镜像；请用 docker compose pull && docker compose up -d 升级",
+		})
 		return
 	}
-	ctx, cancel := contextWithTimeout(30 * time.Minute)
-	defer cancel()
-	c.JSON(http.StatusOK, DownloadAsset(ctx, *res.Asset))
+	c.JSON(http.StatusOK, DownloadAsset(*res.Asset))
 }
 
 // DownloadStatus GET /api/update/status

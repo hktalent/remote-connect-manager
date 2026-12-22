@@ -39,6 +39,8 @@ const (
 	CacheTTL = 6 * time.Hour
 	// DesktopAssetPrefix 桌面版发布包前缀
 	DesktopAssetPrefix = "remote-connect-manager-desktop_"
+	// ServerAssetPrefix 命令行版（服务模式）发布包前缀
+	ServerAssetPrefix = "remote-connect-manager_"
 )
 
 type Asset struct {
@@ -73,7 +75,8 @@ type Status struct {
 	Notes       string    `json:"notes"`
 	HTMLURL     string    `json:"html_url"`
 	PublishedAt time.Time `json:"published_at"`
-	Installable bool      `json:"installable"` // 桌面模式且拿到了本平台发布包
+	Installable bool      `json:"installable"` // 当前形态能否自我替换（容器内为 false）
+	Container   bool      `json:"container"`   // 是否跑在容器里
 	Error       string    `json:"error,omitempty"`
 	// 下载/安装状态（服务端与桌面端共用一份进程内状态）
 	Download DownloadState `json:"download"`
@@ -93,11 +96,12 @@ type DownloadState struct {
 }
 
 var (
-	mu          sync.Mutex
-	rootDir     string
-	currentVer  = "dev"
-	desktopMode bool
-	client      = &http.Client{Timeout: 20 * time.Second}
+	mu            sync.Mutex
+	rootDir       string
+	currentVer    = "dev"
+	desktopMode   bool
+	containerMode bool
+	client        = &http.Client{Timeout: 20 * time.Second}
 	// 安装包动辄十几 MB，不能设整体超时；只限制连接/TLS/首包，
 	// 真正的总时长由调用方 ctx 控制（下载接口给 30 分钟）
 	dlClient = &http.Client{
@@ -107,7 +111,8 @@ var (
 			TLSHandshakeTimeout:   15 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 			ExpectContinueTimeout: 5 * time.Second,
-			ForceAttemptHTTP2:     true,
+			// 国内走代理时 TLS 上协商 h2 容易卡在等首包，统一用 HTTP/1.1 更稳
+			ForceAttemptHTTP2: false,
 		},
 	}
 	queue = make(chan struct{}, 1)
@@ -119,7 +124,39 @@ func Init(dataDir, version string, desktop bool) {
 	rootDir = dataDir
 	currentVer = version
 	desktopMode = desktop
+	containerMode = inContainer()
 }
+
+// inContainer 判断是不是跑在容器里：容器内没法替换镜像，只能提示用 docker 升级
+func inContainer() bool {
+	if v := os.Getenv("RCM_IN_CONTAINER"); v != "" {
+		return v != "0" && !strings.EqualFold(v, "false")
+	}
+	for _, f := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(f); err == nil {
+			return true
+		}
+	}
+	for _, f := range []string{"/proc/1/cgroup", "/proc/self/cgroup"} {
+		if data, err := os.ReadFile(f); err == nil {
+			c := string(data)
+			for _, k := range []string{"docker", "kubepods", "containerd", "lxc"} {
+				if strings.Contains(c, k) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Installable 当前形态能否自我替换：桌面版可以，独立运行的服务端二进制可以，容器内不行
+func Installable() bool {
+	return desktopMode || !containerMode
+}
+
+// InContainer 供 API / 前端解释「为什么不能自动升级」
+func InContainer() bool { return containerMode }
 
 func updateDir() string { return filepath.Join(rootDir, "updates") }
 
@@ -135,6 +172,9 @@ func repoName() string {
 func Mode() string {
 	if desktopMode {
 		return "desktop"
+	}
+	if containerMode {
+		return "container"
 	}
 	return "server"
 }
@@ -210,8 +250,17 @@ func parseVer(v string) ([]int, bool) {
 	return out, true
 }
 
-// AssetFor 选出当前平台的桌面版发布包；服务版返回 nil（服务版走容器/二进制自行更新）
+// AssetFor 选出当前平台的桌面版发布包
 func AssetFor(rel *Release, goos, goarch string) *Asset {
+	return assetWithPrefix(rel, DesktopAssetPrefix, goos, goarch)
+}
+
+// ServerAssetFor 选出命令行版（服务模式）的发布包
+func ServerAssetFor(rel *Release, goos, goarch string) *Asset {
+	return assetWithPrefix(rel, ServerAssetPrefix, goos, goarch)
+}
+
+func assetWithPrefix(rel *Release, prefix, goos, goarch string) *Asset {
 	if rel == nil {
 		return nil
 	}
@@ -224,7 +273,12 @@ func AssetFor(rel *Release, goos, goarch string) *Asset {
 	want := fmt.Sprintf("_%s_%s", goos, goarch)
 	var candidates []Asset
 	for _, a := range rel.Assets {
-		if !strings.HasPrefix(a.Name, DesktopAssetPrefix) {
+		if !strings.HasPrefix(a.Name, prefix) {
+			continue
+		}
+		// 服务端前缀同时是桌面版 / 工具箱的前缀段，这里按后缀精确匹配排除
+		if prefix == ServerAssetPrefix &&
+			(strings.HasPrefix(a.Name, DesktopAssetPrefix) || strings.Contains(a.Name, "-toolbox_")) {
 			continue
 		}
 		if !strings.Contains(a.Name, want) {
@@ -310,10 +364,15 @@ func Check(ctx context.Context, force bool) Status {
 	out.PublishedAt = rel.Published
 	out.AllAssets = rel.Assets
 	out.HasUpdate = Compare(rel.Version, currentVer) > 0
-	if a := AssetFor(&rel, "", ""); a != nil {
-		out.Asset = a
-		out.Installable = desktopMode
+	asset := AssetFor(&rel, "", "")
+	if !desktopMode {
+		asset = ServerAssetFor(&rel, "", "")
 	}
+	if asset != nil {
+		out.Asset = asset
+		out.Installable = Installable()
+	}
+	out.Container = containerMode
 	return out
 }
 
@@ -406,7 +465,9 @@ func Reset() {
 
 // DownloadAsset 后台下载 + 校验 + 解包，状态通过 State() 查询。
 // 重复调用时若已有任务在跑则直接返回当前状态。
-func DownloadAsset(ctx context.Context, a Asset) DownloadState {
+// DownloadAsset 后台下载并解包。内部自己管 30 分钟超时，不依赖调用方的
+// 请求 ctx —— HTTP handler 一返回 request ctx 就会被取消，会把下载打断。
+func DownloadAsset(a Asset) DownloadState {
 	select {
 	case queue <- struct{}{}:
 		// 拿到并发令牌，真正开始
@@ -418,7 +479,24 @@ func DownloadAsset(ctx context.Context, a Asset) DownloadState {
 	})
 	go func() {
 		defer func() { <-queue }()
-		if err := downloadAndStage(ctx, a); err != nil {
+		ctx, cancel := contextWithTimeout(30 * time.Minute)
+		defer cancel()
+		// GitHub 的 release 资源域名偶发等首包超时，重试 3 次再报错
+		var err error
+		for attempt := 1; attempt <= 3; attempt++ {
+			if err = downloadAndStage(ctx, a); err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			os.Remove(filepath.Join(updateDir(), a.Name) + ".part")
+			setState(func(s *DownloadState) {
+				s.Message = fmt.Sprintf("第 %d 次下载失败，正在重试：%s", attempt, err)
+			})
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+		}
+		if err != nil {
 			setState(func(s *DownloadState) {
 				s.State = "error"
 				s.Message = err.Error()
@@ -690,18 +768,28 @@ func untgz(src, dst string) error {
 // stagedTarget 返回解包目录里「应该被安装的东西」：
 // macOS 是 RemoteConnectManager.app，Windows / Linux 是可执行文件
 func stagedTarget(dir string) (string, error) {
-	if runtime.GOOS == "darwin" {
-		app := filepath.Join(dir, "RemoteConnectManager.app")
-		if fi, err := os.Stat(app); err == nil && fi.IsDir() {
-			return app, nil
+	if desktopMode {
+		if runtime.GOOS == "darwin" {
+			app := filepath.Join(dir, "RemoteConnectManager.app")
+			if fi, err := os.Stat(app); err == nil && fi.IsDir() {
+				return app, nil
+			}
+			return "", fmt.Errorf("桌面版发布包里没有 RemoteConnectManager.app")
 		}
-		return "", fmt.Errorf("发布包里没有 RemoteConnectManager.app")
+		for _, name := range []string{"remote-connect-manager-desktop", "remote-connect-manager-desktop.exe"} {
+			p := filepath.Join(dir, name)
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+				return p, nil
+			}
+		}
+		return "", fmt.Errorf("桌面版发布包里没有可执行文件")
 	}
-	for _, name := range []string{"remote-connect-manager-desktop", "remote-connect-manager-desktop.exe"} {
+	// 命令行版：包里是服务端二进制（macOS 也一样，不是 .app）
+	for _, name := range []string{"remote-connect-manager", "remote-connect-manager.exe"} {
 		p := filepath.Join(dir, name)
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("发布包里没有可执行文件")
+	return "", fmt.Errorf("命令行版发布包里没有 remote-connect-manager 可执行文件")
 }
