@@ -68,6 +68,8 @@ function startApp() {
   document.getElementById('btn-about').addEventListener('click', openAboutModal);
   document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
   document.getElementById('settings-save').addEventListener('click', saveSettings);
+  // 自升级：启动时静默检查新版本（桌面版可一键替换重启）
+  if (window.RCMUpdate) window.RCMUpdate.init();
   // 聊天室（顶栏常驻，固定频道）：与会话工具条上的按服务器聊天互不干扰
   const chatRoomBtn = document.getElementById('btn-chat-room');
   if (chatRoomBtn) {

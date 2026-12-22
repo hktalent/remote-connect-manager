@@ -2643,3 +2643,62 @@ body.card-wall-on { overflow: hidden; }
 .settings-actions { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
 .settings-status { color: #34d399; }
 .settings-status.is-error { color: #f87171; }
+
+/* ---------- 版本升级 ---------- */
+.btn-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  border-color: rgba(79, 140, 255, 0.55);
+  background: rgba(79, 140, 255, 0.14);
+  color: #cfe2ff;
+  animation: updatePulse 2.6s ease-in-out infinite;
+}
+.btn-update:hover { background: rgba(79, 140, 255, 0.26); }
+.btn-update.is-ready { border-color: rgba(52, 211, 153, 0.6); background: rgba(52, 211, 153, 0.16); color: #b9f6d5; }
+.btn-update.hidden { display: none; }
+@keyframes updatePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(79, 140, 255, 0.0); }
+  50% { box-shadow: 0 0 0 4px rgba(79, 140, 255, 0.12); }
+}
+@media (prefers-reduced-motion: reduce) { .btn-update { animation: none; } }
+
+.update-modal { width: min(620px, 92vw); }
+.update-modal .modal-body { max-height: 62vh; overflow: auto; }
+.update-versions {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; margin-bottom: 12px;
+  border: 1px solid #2b3344; border-radius: 8px; background: #131a26;
+  font-size: 14px; color: #9fb0c8;
+}
+.update-versions b { color: #e6eefc; }
+.update-versions b.is-new { color: #34d399; }
+.update-arrow { color: #4f8cff; }
+.update-notes { margin: 10px 0; }
+.update-notes summary { cursor: pointer; color: #9fb0c8; font-size: 13px; }
+.update-notes pre {
+  margin: 8px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto;
+  background: #0f1420; border: 1px solid #232a38; border-radius: 6px;
+  font-size: 12px; line-height: 1.55; color: #c3cfdf; white-space: pre-wrap; word-break: break-word;
+}
+.update-progress {
+  height: 8px; margin: 12px 0 4px; border-radius: 999px;
+  background: #1b2331; overflow: hidden;
+}
+.update-progress i {
+  display: block; height: 100%; width: 0;
+  background: linear-gradient(90deg, #4f8cff, #34d399);
+  transition: width 0.4s ease;
+}
+.update-foot {
+  display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end;
+  padding: 12px 18px 4px; border-top: 1px solid #232a38;
+}
+.update-status-line { padding: 0 18px 14px; margin: 8px 0 0; }
+.settings-checks { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.settings-check {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 14px; color: #dce9ff; cursor: pointer;
+}
+.settings-check input { width: 16px; height: 16px; accent-color: #4f8cff; cursor: pointer; }

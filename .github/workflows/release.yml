@@ -297,6 +297,14 @@ jobs:
       - name: List files
         run: ls -lh dist
 
+      # 桌面版自升级会核对这个文件；缺失时升级端只校验大小，不阻断
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum $(ls | grep -v "^SHA256SUMS$") > SHA256SUMS
+          cat SHA256SUMS
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
@@ -317,6 +325,12 @@ jobs:
             桌面版只监听 `127.0.0.1` 随机端口，启动后自动用应用窗口（Chrome/Edge `--app`）打开界面；
             数据在用户配置目录（可用 `RCM_DATA_DIR` 覆盖）。
             macOS 为未签名 .app，首次请右键「打开」，或 `xattr -dr com.apple.quarantine RemoteConnectManager.app`。
+
+            ### 自动升级
+
+            桌面版启动后会静默检查本仓库的最新 Release（缓存 6 小时）：发现新版本时顶栏出现 `⬆ vX.Y.Z` 胶囊，
+            默认自动下载并按 `SHA256SUMS` 校验，校验通过后点「立即重启并升级」即可原地替换 `.app` / 可执行文件并重开；
+            目录不可写时会提示改用其它位置或管理员权限。服务端（非桌面模式）只提示版本并提供 docker 升级命令，不做自我替换。
 
             ## 命令行版（服务模式，配合 Docker / 浏览器访问）
 

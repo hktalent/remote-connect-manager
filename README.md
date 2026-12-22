@@ -536,6 +536,18 @@ The **About** dialog follows the same setting: it loads `README.md` when the UI 
 - **Links**: footer links expand a glowing blue → cyan → purple gradient underline that keeps flowing, while the label lifts and glows. README / Markdown links, SFTP download links and Hack-Tools header links get an animated gradient underline / highlight background and neon text glow.
 - Honors `prefers-reduced-motion`, disabling transforms and sheen animations when enabled.
 
+### Auto-update (desktop)
+
+Desktop builds check this repo's latest Release on startup and never get stuck on an old version:
+
+- **Check**: `GET /api/update` queries `releases/latest` once and caches the answer for 6 hours under `<data dir>/updates/latest.json`, so anonymous GitHub rate limits are not an issue; failed lookups fall back to the stale cache instead of nagging. Dev builds (`version == "dev"`) skip the check entirely.
+- **Prompt**: when a newer tag exists, a pulsing `⬆ vX.Y.Z` pill appears in the top bar left of ⚙. Clicking it opens a dialog with current/latest version, asset name and size, release notes and a link to the release page.
+- **Download**: the desktop build downloads the matching `remote-connect-manager-desktop_<version>_<goos>_<goarch>.*` asset automatically (toggle it off in Settings → *Download updates automatically*), verifies `Content-Length`, and checks sha256 against `SHA256SUMS` when the release ships one.
+- **Install**: the archive is unpacked inside Go (zip / tar.gz, with path-traversal guards) and the build must really contain this platform's binary. The app then writes `updates/install.sh` (or `install.bat` on Windows) and exits; the script waits for the PID to disappear, moves the old `.app` / binary aside, puts the new one in place and reopens the app. macOS replaces the whole `.app` with `ditto` and clears the quarantine flag. Unwritable directories are reported before anything is touched.
+- **Server mode**: no self-replacement. The dialog only shows versions, release notes and a *Copy upgrade command* button (`docker compose pull && docker compose up -d`).
+- **Settings**: *Check for updates on startup* and *Download updates automatically (desktop)* live in the ⚙ dialog and are stored locally.
+- **Env**: `RCM_UPDATE_REPO` overrides the GitHub repo used for checks.
+
 ## Highlights
 
 - **Zero client**: open a browser and go — no terminal / remote desktop software on every device.
@@ -845,6 +857,7 @@ The file is re-read on every request, so **editing the JSON directly also works*
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `8080` | listen port (mapped to host `8088` in docker compose) |
+| `RCM_UPDATE_REPO` | `hktalent/remote-connect-manager` | GitHub repo used by the desktop auto-update check |
 | `GUACD_ADDR` | `127.0.0.1:4822` | guacd address used by RDP / Telnet |
 | `TUNNEL_PORT_BASE` | `20000` | start of the SSH port forwarding range |
 | `TUNNEL_PORT_MAX` | `20010` | end of the SSH port forwarding range (compose already maps it) |
@@ -874,6 +887,12 @@ Every `/api/*` route except `/api/auth/*`, plus every `/ws/*` route, requires a 
 | GET | `/api/connections/:id/screenshots` | that connection's screenshot history, newest first (`{"screenshots":[…],"keep":30}`) |
 | GET | `/api/screenshots` | screenshot history for every connection in the workspace at once (`{"items":{connID:[…]},"keep":30}`), so the card grid issues one request instead of N |
 | GET/PUT | `/api/settings` | workspace settings: `screenshot_keep` (0–200, `0` = keep no screenshots; saving prunes existing files immediately) |
+| GET | `/api/version` | running version, mode (`desktop` / `server`), os/arch, update repo |
+| GET | `/api/update` | latest release vs current version (cached 6h; `?force=1` skips the cache); returns `has_update`, `latest`, `notes`, `asset`, `installable` |
+| GET/POST | `/api/update/download` | start downloading the desktop asset for this platform (desktop mode only) |
+| GET | `/api/update/status` | download progress `{state, percent, bytes, total, verified}` plus the install log tail |
+| POST | `/api/update/apply` | write the replace script, spawn it and exit so the new build can take over (desktop mode) |
+| POST | `/api/update/retry` | reset a failed download/install back to `idle` |
 | GET | `/api/keys`, `/api/keys/:name`, `/api/keys/:name/public` | key list / private key detail / public key |
 | POST | `/api/keys/generate`, `/api/keys/import`, `/api/keys/scan` | generate / import / scan keys |
 | PUT/DELETE | `/api/keys/:name` | edit (including rename) / delete a key |

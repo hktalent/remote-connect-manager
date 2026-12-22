@@ -29,6 +29,7 @@ import (
 	sftpx "remote-connect-manager/internal/sftp"
 	"remote-connect-manager/internal/ssh"
 	"remote-connect-manager/internal/tunnel"
+	"remote-connect-manager/internal/update"
 	"remote-connect-manager/internal/vnc"
 )
 
@@ -88,6 +89,8 @@ func main() {
 	if err := settings.Init(dataDir); err != nil {
 		log.Fatalf("init settings dir: %v", err)
 	}
+	// 自升级：桌面版可自动检查/下载/替换重启，服务版只提示新版本
+	update.Init(dataDir, version, *desktop)
 	if err := rdpdrive.Ensure(); err != nil {
 		log.Printf("init rdp drive dir: %v", err)
 	}
@@ -157,6 +160,15 @@ func main() {
 		api.GET("/screenshots", config.ListAllScreenshots)
 		api.GET("/settings", config.GetSettings)
 		api.PUT("/settings", config.UpdateSettings)
+
+		// 版本与自升级
+		api.GET("/version", update.VersionInfo)
+		api.GET("/update", update.CheckLatest)
+		api.GET("/update/download", update.Download)
+		api.POST("/update/download", update.Download)
+		api.GET("/update/status", update.DownloadStatus)
+		api.POST("/update/apply", update.ApplyUpdate)
+		api.POST("/update/retry", update.Retry)
 
 		api.GET("/keys", keys.ListKeys)
 		api.POST("/keys/generate", keys.GenerateKey)

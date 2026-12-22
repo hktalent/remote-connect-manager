@@ -537,6 +537,18 @@ SSH 会话里点 `🕸`，程序会在该主机上只读采集实时连接（`ho
 - **链接**：页脚链接悬停时展开带辉光的蓝青紫渐变下划线并持续流动，文字上浮发光；README / Markdown、SFTP 下载与 Hack-Tools 头部链接悬停时出现渐变下划线 / 高亮底色与霓虹文字辉光。
 - 尊重系统 `prefers-reduced-motion` 设置，开启时会关闭位移动画与扫光。
 
+### 桌面版自动升级
+
+桌面版启动后会检查本仓库的最新 Release，不会再卡在旧版本：
+
+- **检查**：`GET /api/update` 只查一次 `releases/latest`，结果缓存 6 小时到 `<数据目录>/updates/latest.json`，避免撞上 GitHub 匿名接口限额；查询失败时回落到过期缓存继续提示，不会反复弹窗。开发构建（`version == "dev"`）直接跳过检查。
+- **提示**：发现更高版本时，顶栏 ⚙ 左侧出现呼吸光效的 `⬆ vX.Y.Z` 胶囊；点开是更新弹窗，含当前 / 最新版本、升级包名与体积、更新说明、发布页链接。
+- **下载**：桌面版自动下载匹配 `remote-connect-manager-desktop_<版本>_<goos>_<goarch>.*` 的资产（可在设置里关掉「自动下载」），校验 `Content-Length`，发布页带 `SHA256SUMS` 时再核对 sha256。
+- **安装**：在 Go 里解包（zip / tar.gz，带路径穿越防护），并确认包里确实是本平台的产物，然后在 `updates/` 生成 `install.sh`（Windows 为 `install.bat`）并退出；脚本等进程消失后把旧 `.app` / 可执行文件移到 `.rcm-old`、换上新文件并重新打开。macOS 用 `ditto` 整体替换 `.app` 并去掉隔离属性。目录不可写时在动手前就给出提示。
+- **服务端模式**：不做自我替换，弹窗只显示版本、更新说明和「复制升级命令」（`docker compose pull && docker compose up -d`）。
+- **设置**：⚙ 弹窗里有「启动时自动检查新版本」「发现新版本后自动下载（桌面版）」两个开关，保存在本地。
+- **环境变量**：`RCM_UPDATE_REPO` 可替换检查用的 GitHub 仓库。
+
 ## 特点
 
 - **零客户端**：浏览器打开就能用，不需要在每台设备上装终端 / 远程桌面软件。
@@ -847,6 +859,7 @@ data/
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `PORT` | `8080` | 监听端口（Docker compose 里映射为宿主机 `8088`） |
+| `RCM_UPDATE_REPO` | `hktalent/remote-connect-manager` | 桌面版自动升级检查用的 GitHub 仓库 |
 | `GUACD_ADDR` | `127.0.0.1:4822` | RDP / Telnet 使用的 guacd 地址 |
 | `TUNNEL_PORT_BASE` | `20000` | SSH 端口转发可用区间起点 |
 | `TUNNEL_PORT_MAX` | `20010` | SSH 端口转发可用区间终点（compose 已映射该区间） |
@@ -876,6 +889,12 @@ data/
 | GET | `/api/connections/:id/screenshots` | 该连接的历史截图（新→旧，`{"screenshots":[…],"keep":30}`） |
 | GET | `/api/screenshots` | 一次拿到整个工作区所有连接的历史截图（`{"items":{连接ID:[…]},"keep":30}`），卡片墙只发一次请求 |
 | GET/PUT | `/api/settings` | 工作区设置：`screenshot_keep`（0–200，`0` 表示不保留截图；保存时立刻裁剪已有文件） |
+| GET | `/api/version` | 运行版本、模式（`desktop` / `server`）、系统架构与升级仓库 |
+| GET | `/api/update` | 最新 Release 与当前版本比较（缓存 6 小时，`?force=1` 跳过缓存）；返回 `has_update`、`latest`、`notes`、`asset`、`installable` |
+| GET/POST | `/api/update/download` | 下载本平台的桌面安装包（仅桌面模式） |
+| GET | `/api/update/status` | 下载进度 `{state, percent, bytes, total, verified}` 与安装日志尾部 |
+| POST | `/api/update/apply` | 生成替换脚本、拉起并退出，让新版本接管（桌面模式） |
+| POST | `/api/update/retry` | 下载 / 安装失败后重置为 `idle` |
 | GET | `/api/keys`、`/api/keys/:name`、`/api/keys/:name/public` | 密钥列表 / 私钥详情 / 公钥 |
 | POST | `/api/keys/generate`、`/api/keys/import`、`/api/keys/scan` | 生成 / 导入 / 扫描密钥 |
 | PUT/DELETE | `/api/keys/:name` | 编辑（含改名）/ 删除密钥 |
